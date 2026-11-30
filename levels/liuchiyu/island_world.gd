@@ -537,7 +537,7 @@ func _build_extra() -> void:
 
 # ---------------------------------------------------------------- 天空中的關卡名稱
 
-const SIGN_NAMES := ["Chapter 1", "Chapter 2", "Chapter 3"]
+const SIGN_NAMES := ["第一關", "第二關", "第三關"]
 const SIGN_H := 22.0               # 字浮在那一小關的空地中間、離地多高
 const SIGN_BIG := 2.8              # 玩家現在所在的那一關：字有多高（公尺）
 const SIGN_SMALL := 1.8            # 別的關：字比較小
@@ -582,22 +582,17 @@ void fragment() {
 }
 "
 
-## 三個小關的空地正上方各浮著一行發光的白字（Chapter 1 / 2 / 3，斜體的襯線字）。
+## 三個小關的空地正上方各浮著一行發光的字（第一關／第二關／第三關，用遊戲共用的粉圓體）。
 ## 玩家現在在的那一關：字大、純白、金色的字影、後面一團金色的光暈一明一暗、整行慢慢上下飄；
 ## 別的關：字小、淡淡的灰白色、不動，遠遠看得出那邊是第幾關
 func _build_signs() -> void:
 	_signs.clear()
-	var tsh := Shader.new()
-	tsh.code = SIGN_TEXT_SHADER
 	var gsh := Shader.new()
 	gsh.code = SIGN_GLOW_SHADER
 	var dsh := Shader.new()
 	dsh.code = SIGN_GLOW_DAY_SHADER
-	# 用電腦裡現成的襯線字型（Mac、Windows 各列幾個，找不到就用系統預設的襯線字）
-	var font := SystemFont.new()
-	font.font_names = PackedStringArray(["Palatino", "Palatino Linotype", "Book Antiqua", "Georgia", "Baskerville", "Times New Roman", "serif"])
-	font.font_italic = true
-	font.font_weight = 700
+	# 字型用遊戲共用的粉圓體（中文字；網頁版沒有系統字型可以借，一定要用專案裡的字型檔）
+	var font: Font = load("res://assets/fonts/jf-openhuninn-2.1.ttf") as Font
 	for k in ZONES.size():
 		var c: Vector2 = (ZONES[k] as Rect2).get_center() + _off
 		var here: bool = k == stage_index - 1
@@ -607,25 +602,23 @@ func _build_signs() -> void:
 		var y: float = _land_h(c.x, c.y) + SIGN_H
 		root.position = Vector3(c.x, y, c.y)
 		add_child(root)
-		var tm := TextMesh.new()
-		tm.text = SIGN_NAMES[k]
-		tm.font = font
-		tm.font_size = 64
-		tm.pixel_size = size / 64.0
-		tm.depth = 0.1
 		# 前面的字、後面往右下錯開一點的字影（襯出字的邊）。顏色在 _tick_signs() 照白天／晚上換：
-		# 白天天空是亮的，白字根本看不到，所以用深咖啡色；晚上才是白字
+		# 白天天空是亮的，白字根本看不到，所以用深咖啡色；晚上才是白字。
+		# 中文字用 Label3D（TextMesh 要把字形切成立體網格，粉圓體有些字切不出來，會整個字不見）
 		var mats: Array = []
 		for off in [Vector3.ZERO, Vector3(size * 0.028, -size * 0.028, -0.2)]:
-			var mi := MeshInstance3D.new()
-			mi.mesh = tm
-			var mat := ShaderMaterial.new()
-			mat.shader = tsh
-			mi.material_override = mat
-			mi.position = off
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			root.add_child(mi)
-			mats.append(mat)
+			var lb := Label3D.new()
+			lb.text = SIGN_NAMES[k]
+			lb.font = font
+			lb.font_size = 128
+			lb.pixel_size = size / 128.0
+			lb.outline_size = 0
+			lb.shaded = false
+			lb.double_sided = true
+			lb.position = off
+			lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(lb)
+			mats.append(lb)
 		var gm: ShaderMaterial = null
 		var dm: ShaderMaterial = null
 		if here:
@@ -671,8 +664,8 @@ func _tick_signs() -> void:
 		else:
 			front = SIGN_DAY if sg.here else SIGN_DAY_FAR
 			back = Color(1.0, 0.9, 0.62) if sg.here else Color(0.93, 0.86, 0.7)
-		(sg.front as ShaderMaterial).set_shader_parameter("tint", front)
-		(sg.back as ShaderMaterial).set_shader_parameter("tint", back)
+		(sg.front as Label3D).modulate = front
+		(sg.back as Label3D).modulate = back
 		if sg.here:
 			root.position.y = float(sg.y) + sin(t * 0.9) * 0.35
 			# 現在這一關的字後面那團光暈，白天晚上都會一明一暗。

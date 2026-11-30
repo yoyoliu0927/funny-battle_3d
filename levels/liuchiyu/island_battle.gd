@@ -169,7 +169,8 @@ func _sync_best_stars() -> void:
 				best_stars[key] = {}
 			best_stars[key][id] = true
 
-## 每一畫面看一次：敵人都倒了就拿到「打倒所有敵人」；出發去下一關（最後一關是打贏）就拿到「過關」
+## 每一畫面看一次：敵人都倒了就拿到「打倒所有敵人」；打贏的那一刻就拿到「過關」
+## （原本要等家豪走去下一關才亮，評審說贏了 5 秒「過關」星還沒亮，路人不知道自己贏了）
 func _tick_goals() -> void:
 	var n := _stage_no()
 	_sync_best_stars()
@@ -178,7 +179,7 @@ func _tick_goals() -> void:
 	if not goal_done(n, "foes"):
 		mark_goal(n, "foes")
 		log_event("拿到星星：打倒所有敵人")
-	if not goal_done(n, "clear") and (_leaving or _next_stage() <= 0):
+	if not goal_done(n, "clear"):
 		mark_goal(n, "clear")
 		log_event("拿到星星：過關")
 
@@ -1416,6 +1417,25 @@ func _view_blocked() -> bool:
 func _camera_borrowed() -> bool:
 	return _cut_t > 0.0 or _follow_pos != null or _intro_t >= 0.0
 
+# ---------------------------------------------------------------- 輸了：失敗卡上的字
+
+## 跟冰羽踏雪同一句標題（失敗畫面統一）
+func _defeat_title() -> String:
+	return "今晚加菜：烤家豪……"
+
+## 每一小關各自的提示：只講這一關真的有的神蹟（共用的預設句會叫玩家「撒飼料」，這個大關沒有飼料）
+const DEFEAT_TIPS := {
+	1: "提示：拿著風對沙地吹，沙子吹進農夫眼睛，家豪就能從背後偷襲。",
+	2: "提示：先用雷劈開枯樹，再按住風把樹吹倒，壓在農夫身上。",
+	3: "提示：對沙地吹風讓農夫看不見，再用雷劈火山口，把岩漿球吹過去燙他們。",
+}
+const BOSS_TIP := "提示：豪王的盔甲不通風、很怕熱——劈火山口，用風把岩漿球送到他身上。"
+
+func _defeat_tip() -> String:
+	if get("_boss_phase") == true:
+		return BOSS_TIP
+	return DEFEAT_TIPS.get(_stage_no(), "提示：神不能直接出手，對沙地、樹、火山降下神蹟試試。")
+
 # ---------------------------------------------------------------- 一開始的島嶼預覽（像賽車遊戲開賽前繞場地的鏡頭）
 
 ## 每一段鏡頭：[從哪裡, 到哪裡, 一開始看哪裡, 最後看哪裡, 幾秒]（島座標）；一段結束直接切到下一段。
@@ -1864,6 +1884,13 @@ func _skip_gift() -> void:
 	_gift.t = maxf(float(_gift.t), GIFT_IN + GIFT_SPIN + GIFT_HOLD)
 
 func _tick_gift(dt: float) -> void:
+	# 已經開打了：介紹卡不能再擋在畫面正中間。正在演的那張直接快轉到「滑進技能欄」，還在排隊的不演了
+	if phase != Phase.PREPARE:
+		if not _gift.is_empty():
+			_skip_gift()
+		if not _gift_queue.is_empty():
+			_gift_queue.clear()
+			_night_shown = true
 	if _gift.is_empty():
 		# 等技能欄建好了才開始（要知道卡片最後飛去哪）
 		if _gift_queue.is_empty() or _hotbar == null or _intro_t >= 0.0:
@@ -1930,6 +1957,150 @@ func _tick_gift(dt: float) -> void:
 		if _gift_queue.is_empty():
 			_hint_sel = -1              # 都介紹完了，底下那行道具說明再浮出來一次
 
+# ---------------------------------------------------------------- 過關！（這個大關過關不跳結算卡，補一行大字）
+
+const BANNER_TIME := 3.2         # 大字留多久（最後 0.5 秒淡掉）
+var _banner_layer: CanvasLayer
+var _banner_box: VBoxContainer
+var _banner_t := -1.0            # 播了幾秒（< 0 = 沒在播）
+var _banner_done := false        # 這一次打贏已經播過了
+
+## 打贏的那一刻，畫面上方跳出大大的「過關！」，底下一行告訴玩家接下來往哪走。
+## 最後一小關打贏會跳共用的結算卡，不用這個
+func _tick_win_banner(dt: float) -> void:
+	if not _banner_done and _won() and _next_stage() > 0:
+		_banner_done = true
+		_show_win_banner()
+	if _banner_t < 0.0 or _banner_box == null:
+		return
+	_banner_t += dt
+	var k_in := clampf(_banner_t / 0.25, 0.0, 1.0)
+	var vs := get_viewport().get_visible_rect().size
+	_banner_box.size = Vector2(vs.x, 0.0)
+	_banner_box.position = Vector2(0.0, vs.y * 0.16)
+	_banner_box.pivot_offset = Vector2(vs.x * 0.5, _banner_box.size.y * 0.5)
+	_banner_box.scale = Vector2.ONE * (0.6 + 0.4 * k_in + 0.12 * sin(k_in * PI))        # 彈出來：先衝過頭一點
+	_banner_box.modulate.a = k_in * (1.0 - clampf((_banner_t - (BANNER_TIME - 0.5)) / 0.5, 0.0, 1.0))
+	_banner_layer.visible = not defeat_shown
+	# 底下那一行跟著接下來要做的事更新（例如第一小關：先等雷劈開枯樹，再吹倒當橋）；還沒有話要說就不顯示
+	var sub := _banner_box.get_child(1) as Label
+	var hint := _next_hint()
+	sub.text = hint
+	sub.visible = hint.strip_edges().trim_prefix("…").length() > 0 and hint != "……"
+	if _banner_t >= BANNER_TIME:
+		_clear_win_banner()
+
+func _show_win_banner() -> void:
+	_clear_win_banner()
+	_banner_layer = CanvasLayer.new()
+	_banner_layer.layer = 25
+	add_child(_banner_layer)
+	_banner_box = VBoxContainer.new()
+	_banner_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_banner_box.add_theme_constant_override("separation", 2)
+	_banner_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_layer.add_child(_banner_box)
+	var big := Label.new()
+	big.text = "過關！"
+	big.label_settings = UIStyle.ls(76, Color("f6c445"), 12, UIStyle.INK)
+	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_box.add_child(big)
+	var sub := Label.new()
+	sub.label_settings = UIStyle.ls(26, Color(1, 1, 1), 7, UIStyle.INK)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_box.add_child(sub)
+	_banner_t = 0.0
+	log_event("畫面跳出「過關！」")
+
+func _clear_win_banner() -> void:
+	if _banner_layer and is_instance_valid(_banner_layer):
+		_banner_layer.queue_free()
+	_banner_layer = null
+	_banner_box = null
+	_banner_t = -1.0
+
+# ---------------------------------------------------------------- 準心看得清楚：深色外框、指到人變紅叉、家豪跑出畫面給箭頭
+
+const AIM_DARK := Color(0.10, 0.07, 0.05, 0.85)
+const AIM_RED := Color(0.92, 0.22, 0.16)
+const ARROW_MARGIN := 48.0       # 箭頭離畫面邊緣多遠
+
+var _aim_layer: CanvasLayer
+var _aim_draw: Control
+var _aim_block := false          # 準心正指著人，手上的神蹟放不出來
+var _arrow_on := false
+var _arrow_pos := Vector2.ZERO
+var _arrow_ang := 0.0
+
+## 共用的準心是白色細圈，在霧山橘色的地上看不清楚，指著人的時候也看不出來為什麼放不出神蹟。
+## 這裡在它上面疊一層：深色的內外框；手上的神蹟不能直接對人用、準心又正指著人的時候，圈變紅、中間一個紅叉。
+## 家豪跑出畫面（或在背後）的時候，畫面邊緣出現一個指向他的箭頭。共用的準心本身不改。
+func _tick_aim_overlay() -> void:
+	if _aim_draw == null:
+		_aim_layer = CanvasLayer.new()
+		_aim_layer.layer = 21
+		add_child(_aim_layer)
+		_aim_draw = Control.new()
+		_aim_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_aim_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_aim_draw.draw.connect(_draw_aim_overlay)
+		_aim_layer.add_child(_aim_draw)
+	var show_aim: bool = crosshair != null and crosshair.is_visible_in_tree() and not defeat_shown and not _leaving
+	_aim_block = show_aim and _direct_blocked()
+	_arrow_on = false
+	if camera and camera.current and bird and bird.alive() and not defeat_shown and not _camera_borrowed() \
+			and not _gift_playing() and _intro_t < 0.0:
+		var vs := get_viewport().get_visible_rect().size
+		var wp := bird.pos + Vector3(0.0, bird.air + 0.9, 0.0)
+		var behind := camera.is_position_behind(wp)
+		var sp := camera.unproject_position(wp)
+		if behind:
+			sp = vs - sp        # 在背後：投影出來的位置是反的
+		var inner := Rect2(Vector2.ZERO, vs).grow(-ARROW_MARGIN * 0.5)
+		if behind or not inner.has_point(sp):
+			var mid := vs * 0.5
+			var d := sp - mid
+			if d.length() < 1.0:
+				d = Vector2(0.0, 1.0)
+			var half := mid - Vector2(ARROW_MARGIN, ARROW_MARGIN)
+			var kx: float = half.x / absf(d.x) if absf(d.x) > 0.001 else INF
+			var ky: float = half.y / absf(d.y) if absf(d.y) > 0.001 else INF
+			_arrow_pos = mid + d * minf(kx, ky)
+			_arrow_ang = d.angle()
+			_arrow_on = true
+	_aim_draw.visible = show_aim or _arrow_on
+	_aim_draw.queue_redraw()
+
+func _draw_aim_overlay() -> void:
+	var c := _aim_draw.size * 0.5
+	if crosshair != null and crosshair.is_visible_in_tree() and not defeat_shown and not _leaving:
+		var base_r: float = float(crosshair.get("radius")) if crosshair.get("radius") != null else 17.0
+		var r := base_r * (1.25 if crosshair.get("highlight") == true else 1.0)
+		if _aim_block:
+			_aim_draw.draw_arc(c, r, 0.0, TAU, 48, AIM_DARK, 6.5, true)
+			_aim_draw.draw_arc(c, r, 0.0, TAU, 48, AIM_RED, 3.5, true)
+			var a := r * 0.55
+			for pair in [[Vector2(-a, -a), Vector2(a, a)], [Vector2(-a, a), Vector2(a, -a)]]:
+				_aim_draw.draw_line(c + pair[0], c + pair[1], AIM_DARK, 7.0, true)
+				_aim_draw.draw_line(c + pair[0], c + pair[1], AIM_RED, 4.0, true)
+		else:
+			# 白圈內外各一圈深色細線，橘色、沙色的地上也看得清楚
+			_aim_draw.draw_arc(c, r + 2.6, 0.0, TAU, 48, AIM_DARK, 1.8, true)
+			_aim_draw.draw_arc(c, r - 2.6, 0.0, TAU, 48, AIM_DARK, 1.4, true)
+	if _arrow_on:
+		var dir := Vector2.from_angle(_arrow_ang)
+		var side := Vector2(-dir.y, dir.x)
+		var tip := _arrow_pos + dir * 16.0
+		var pts := PackedVector2Array([tip, _arrow_pos - dir * 10.0 + side * 15.0, _arrow_pos - dir * 4.0, _arrow_pos - dir * 10.0 - side * 15.0])
+		var outline := PackedVector2Array(pts)
+		outline.append(tip)
+		_aim_draw.draw_colored_polygon(pts, Color(0.16, 0.13, 0.12))        # 家豪的黑色
+		_aim_draw.draw_polyline(outline, Color(1.0, 0.97, 0.9), 3.0, true)
+		_aim_draw.draw_circle(_arrow_pos - dir * 26.0, 8.0, Color(1.0, 0.97, 0.9))
+		_aim_draw.draw_circle(_arrow_pos - dir * 26.0, 5.5, AIM_RED)        # 家豪的紅雞冠
+
 ## 地上那個表示道具範圍的白色大圓圈：這個大關先不顯示（準心和「可以互動的東西變白」就夠了）。
 ## 想再打開就改成 true。
 const SHOW_AIM_RING := false
@@ -1952,6 +2123,8 @@ func _process(dt: float) -> void:
 	_tick_item_hint(dt)
 	_tick_note(dt)
 	_tick_star_view(dt)
+	_tick_win_banner(dt)
+	_tick_aim_overlay()
 	if hands:
 		# 鏡頭被借走（拿星星的小過場、跟著家豪走去下一關）的時候把手收起來
 		hands.show_hands(not _camera_borrowed())
@@ -1998,6 +2171,8 @@ func _level_reset() -> void:
 		_end_star_cut()
 	_star_stage = 0
 	_star_fx = -1.0
+	_clear_win_banner()
+	_banner_done = false        # 重來之後再打贏，大字要再跳一次
 	# 這一小關的星星：重試不會把已經拿到的星星收回去，只是把還沒拿到的放回原位
 	_star_done = world.star_taken(_stage_no())
 	var sn: Node3D = world.star_node(_stage_no())

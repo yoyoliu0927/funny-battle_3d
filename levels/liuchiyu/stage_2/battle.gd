@@ -29,7 +29,6 @@ const TREE_BIRD_DAMAGE := HIT_HALF  # 家豪被壓到扣多少血（半顆心；
 
 var _trees: Array = []         # 每棵：{pos, node, mat, struck, fall, dir, done, yaw}
 var _gate: Dictionary = {}     # 崖壁上那棵枯樹：{node, mat, fall, done}
-var _napoleon_tex: Texture2D
 var _bridge_down := false      # 那棵樹已經倒向小島、變成橋了
 var _skip_star := false        # 玩家按了 Enter：不拿星星，直接上高原
 var _hovering := false         # 家豪現在是不是因為在水面上而飛著
@@ -161,6 +160,20 @@ func _tick_enemy(f: Fighter, dt: float) -> void:
 		return
 	super(f, dt)
 
+## 打鬥聲傳出去之後，附近的農夫要過多久才趕過來。共用設定是 0.8 秒，這一關三個農夫一起圍上來，
+## 家豪 7–9 秒就被踢倒，新手還在學怎麼飛就輸了；拉長到幾秒，讓玩家有時間劈樹、吹倒、各個擊破
+const NOISE_DELAY := 4.0
+
+func noise_at(p: Vector3) -> void:
+	var calm: Array = []
+	for o in enemies:
+		if o.alert_t < 0.0:
+			calm.append(o)
+	super(p)
+	for o in calm:
+		if o.kind != "gate" and not o.aggro and o.alert_t >= 0.0:
+			o.alert_t = NOISE_DELAY        # 剛被這一下打鬥聲吵到的：晚一點才過來
+
 ## 家豪不會去打守門員
 func nearest_enemy(from: Vector3) -> Fighter:
 	var best: Fighter = null
@@ -277,7 +290,7 @@ func _level_setup() -> void:
 	var gmade: Dictionary = world.make_dead_tree_node(world.GATE_TREE_H, 99, true)
 	world.add_child(gmade.node)
 	_gate = {"node": gmade.node, "mat": gmade.mat, "fall": -1.0, "done": false}
-	_napoleon_tex = _load_tex("res://assets/ui/napoleon.png")
+	# （原本這裡載入拿破崙梗圖；圖沒有來源和授權，公開展出前先拿掉，台詞改中文）
 	_obstacles0 = world.obstacles.size()
 	_reset_trees()
 
@@ -417,7 +430,7 @@ func _under_gate(p: Vector3, a: Vector3, d: Vector3) -> bool:
 	return along > 1.0 and along < world.GATE_TREE_H and (rel - d * along).length() <= 2.4
 
 ## 農夫都倒下了、只剩守門員：家豪打不動他們，但還是一直想走上石階——
-## 走到守門員面前就被嚇得飛回來。連試兩次都不行，才說「THERE IS NOTHING I CAN DO」；
+## 走到守門員面前就被嚇得飛回來。連試兩次都不行，才說「我什麼都做不到」；
 ## 之後等一陣子再走過去試一次、又飛回來，一直重複到守門員被樹砸倒為止。
 const TRY_STOP := 2.0          # 走到離守門員多近就被趕回來
 const TRY_BACK := 3.0          # 被嚇到往後退多遠
@@ -489,7 +502,7 @@ func _say_nothing(dt: float) -> void:
 					_try_t = TRY_WAIT
 					bird.yaw = atan2(mid.x - bird.pos.x, mid.z - bird.pos.z)
 					log_event("家豪打不動守門員")
-					say("THERE IS NOTHING I CAN DO", _napoleon_tex)
+					say("我……我什麼都做不到啊！")
 
 func _step_trees(dt: float) -> void:
 	_step_gate_tree(dt)
