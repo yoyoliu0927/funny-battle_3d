@@ -12,10 +12,12 @@ func _layout_level() -> void:
 	camera_look = Vector3(0.0, 0.6, 2.0)
 	ground_a = Color(0.26, 0.46, 0.26)
 	ground_b = Color(0.20, 0.38, 0.22)
-	tree_tint = Color(0.68, 0.84, 0.74)
-	paint_warm = 0.0
+	tree_tint = Color(0.96, 1.02, 1.0)
 	mote_color = Color(1.0, 0.97, 0.8)
-	detail_flowers = [Color(0.96, 0.96, 0.9), Color(0.9, 0.72, 0.95), Color(0.98, 0.85, 0.35)]
+	flower_kinds = ["flowers_white", "flowers_purple", "flowers_yellow"]
+	# 南邊進來的小路（畫在地面上）、西北角營地和東邊伐木區踩禿的空地
+	trail = [Vector2(0.4, 21.0), Vector2(-0.2, 14.5), Vector2(0.35, 9.0), Vector2(-0.15, 4.5), Vector2(0.0, 1.0)]
+	worn = [[Vector2(-12.3, -9.3), 3.6], [Vector2(9.6, -2.8), 3.0]]
 	detail_leaves = [Color(0.55, 0.62, 0.3), Color(0.7, 0.5, 0.2)]
 	look = {
 		"sky_top": Color(0.50, 0.78, 0.90), "sky_hor": Color(0.88, 0.94, 0.88),
@@ -33,7 +35,6 @@ func _dress() -> void:
 		{"p": Vector3(7.0, 0, 7.0), "r": 3.2},
 	]
 	var lane := {"a": Vector2(0, 2.0), "b": Vector2(0, 12.5), "half": 1.7}
-	dirt_path(Vector2(0, 12.8), Vector2(0, 1.0))
 	camp(Vector2(-12.5, -9.5), 0.5)
 	stumps([Vector2(8.0, -4.6), Vector2(11.0, -1.2), Vector2(7.4, -0.6), Vector2(11.8, -4.0), Vector2(-7.4, 4.8), Vector2(-10.6, 1.0)])
 	logs([Vector3(10.2, -5.3, 0.4), Vector3(-8.0, 2.0, 1.2), Vector3(6.0, -3.2, 2.2)])

@@ -16,12 +16,14 @@ func _layout_level() -> void:
 	escape_point = Vector3(0.0, 0.0, house_half_z + 1.9)
 	ground_a = Color(0.30, 0.48, 0.22)
 	ground_b = Color(0.22, 0.38, 0.16)
-	tree_tint = Color(0.70, 0.78, 0.58)
-	paint_warm = 0.12
+	tree_tint = Color(1.0, 0.95, 0.86)
 	mote_color = Color(0.85, 1.0, 0.45)
 	mote_glow = 1.6
 	mote_count = 40
-	detail_flowers = [Color(0.9, 0.45, 0.55), Color(0.95, 0.9, 0.6), Color(0.7, 0.55, 0.95)]
+	flower_kinds = ["flowers_purple", "flowers_white", "flowers_yellow"]
+	# 南邊進來的小路一直通到木屋門口，門前一塊踩禿的院子
+	trail = [Vector2(0.3, 20.0), Vector2(-0.2, 14.0), Vector2(0.2, 8.5), Vector2(0.0, 3.6)]
+	worn = [[Vector2(0.0, 4.3), 2.3]]
 	detail_leaves = [Color(0.7, 0.4, 0.15), Color(0.5, 0.25, 0.12)]
 	look = {
 		"sky_top": Color(0.42, 0.66, 0.86), "sky_hor": Color(1.0, 0.86, 0.62),
@@ -45,7 +47,6 @@ func _dress() -> void:
 	# 南邊一條空路，家豪才進得了木屋的門
 	var lane := {"a": Vector2(0, 2.8), "b": Vector2(0, 12.5), "half": 1.8}
 	build_house()
-	dirt_path(Vector2(0, 11.0), Vector2(0, 3.2))
 	fence_row(Vector2(-2.3, 11.2), Vector2(-2.3, 5.2))
 	fence_row(Vector2(2.3, 11.2), Vector2(2.3, 5.2))
 	prop(K_SURV + "barrel.glb", -4.4, 1.2, 0.0, 2.0, 0.45)

@@ -13,10 +13,12 @@ func _layout_level() -> void:
 	ground_a = Color(0.36, 0.50, 0.26)
 	ground_b = Color(0.30, 0.42, 0.22)
 	ponds = [{"center": Vector2(10.0, 6.5), "r": 3.1}]
-	tree_tint = Color(0.82, 0.78, 0.56)
-	paint_warm = 0.08
+	tree_tint = Color(1.04, 0.98, 0.80)
 	mote_color = Color(1.0, 0.85, 0.5)
-	detail_flowers = [Color(0.98, 0.78, 0.25), Color(0.95, 0.55, 0.2), Color(0.95, 0.95, 0.85)]
+	flower_kinds = ["flowers_yellow", "flowers_yellow", "flowers_white"]
+	# 南邊進來的小路、營火旁邊踩禿的空地
+	trail = [Vector2(-0.3, 20.0), Vector2(0.2, 13.0), Vector2(-0.2, 7.5), Vector2(0.0, 4.0)]
+	worn = [[Vector2(-4.2, 4.6), 2.2]]
 	detail_leaves = [Color(0.85, 0.55, 0.15), Color(0.7, 0.35, 0.12), Color(0.55, 0.4, 0.15)]
 	look = {
 		"sky_top": Color(0.46, 0.72, 0.90), "sky_hor": Color(1.0, 0.92, 0.72),
@@ -34,13 +36,9 @@ func _dress() -> void:
 		{"p": Vector3(10.0, 0, 6.5), "r": 5.0},
 	]
 	var lane := {"a": Vector2(0, 3.0), "b": Vector2(0, 11.5), "half": 1.6}
-	dirt_path(Vector2(0, 11.8), Vector2(0, 4.0))
 	rocks([Vector3(13.4, 3.0, 1.5), Vector3(12.5, 9.8, 1.8), Vector3(7.0, 9.6, 1.3), Vector3(7.4, 3.6, 1.2), Vector3(-13.5, -3.0, 1.8)])
 	pond_life(Vector2(10.0, 6.5), 3.1)
-	# 池塘岸邊：一圈石頭
-	for k in 9:
-		var a := TAU * float(k) / 9.0 + 0.3
-		prop(K_CASTLE + "rocks-small.glb", 10.0 + cos(a) * 3.5, 6.5 + sin(a) * 3.5, a * 2.0, 0.9 + 0.3 * float(k % 3), 0.0)
+	pond_stones(Vector2(10.0, 6.5), 3.5, 9)
 	prop(K_SURV + "barrel.glb", 4.4, 8.6, 0.0, 2.0, 0.45)
 	prop(K_SURV + "bedroll-packed.glb", -3.0, 5.0, 0.8, 2.4, 0.0)
 	prop(K_SURV + "campfire-pit.glb", -5.0, 4.4, 0.0, 2.0, 0.6)

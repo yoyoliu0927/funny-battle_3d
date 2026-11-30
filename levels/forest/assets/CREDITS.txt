@@ -1,9 +1,15 @@
-駁大莖森大關的木屋、樹、小紅帽和假獵物都是程式裡用方塊和圓柱搭的，沒有另外下載的模型。
-外圍那圈森林和草地沿用共用場地（scripts/world/arena_world.gd）自己長出來的。
+assets/blender/：駁大莖森關卡裡的場景模型，本組用 Blender 4.5 腳本建模（blender/src/build_forest_props.py），自製。
+                 木屋 cabin（狼外婆的家：原木牆、木瓦屋頂、石頭煙囪、雙開的門、會亮的窗、屋裡的床和圓桌）、小紅帽 red_hood、
+                 針葉樹 pine_a／pine_b／pine_c、闊葉樹 round_a／round_b、灌木 bush_a／bush_b、蕨類 fern、
+                 蘑菇 mushroom_red／mushroom_brown、苔蘚石 rock_moss_a／rock_moss_b、大石頭 rock_big、小石子 pebbles、
+                 野花 flowers_white／flowers_yellow／flowers_purple、樹墩 stump、原木 log、蘆葦 reeds、睡蓮 lily_pad／lily_flower。
+                 顏色畫在頂點色上，配 levels/forest/shaders/forest_prop.gdshader（自製）。
+小路、空地、林下的地面顏色是畫在共用地形的頂點色上（forest_world.gd 的 _terrain_weights），自己做的。
+假獵物等道具模型（items/models.gd）是程式裡搭的，自己做的。
 assets/icons/ 的道具圖示是用 tools/make_icons.gd 把 items/models.gd 裡的道具模型拍下來的，自己做的。
 配樂和音效都是 forest_sfx.gd 用程式即時合成的（沒有音效檔），自己做的。
 
 2026-11 森林大關美術升級（模型都是 CC0，從專案裡其他大關的素材資料夾複製過來，放在這裡避免跨大關引用）：
 assets/kenney_survival：Kenney「Survival Kit 2.0」(https://kenney.nl/assets/survival-kit)，CC0（帳篷、柴堆、營火、水桶、木桶、木箱、路標、鏟子、原木）。
-assets/kenney_castle：Kenney「Castle Kit 2.0」(https://kenney.nl/assets/castle-kit)，CC0（樹、原木、樹墩、石頭、木柵欄）。
+assets/kenney_castle：Kenney「Castle Kit 2.0」(https://kenney.nl/assets/castle-kit)，CC0（樹、原木、樹墩、石頭、木柵欄）。現在只有選關地圖上的森林島（map_isles.gd）在用。
 assets/kenney_platformer：Kenney「Platformer Kit」(https://kenney.nl/assets/platformer-kit)，CC0（繩圍欄、木箱）。
