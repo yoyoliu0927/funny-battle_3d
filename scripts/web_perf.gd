@@ -33,7 +33,9 @@ extends Node
 ##    設定存在 user://settings.cfg 的 [graphics]：quality（auto／ultra／high／mid／low）、auto_lv（自動現在用哪一級）、
 ##    auto_cap（自動最高只能到哪一級）。等級的數字：0 最高、1 高、2 中、3 低。
 ##
-## 測試用參數（放在 `--` 後面）：--perf-web（桌面版也套用網頁版的設定）、--perf-keep=0（不留著色器）、
+## 5. 預熱（所有平台，無頭模式除外）：換場景時把「這個場景之後才會出現的材質」先畫一次，見下面「5. 預熱」那一段。
+##
+## 測試用參數（放在 `--` 後面）：--perf-web（桌面版也套用網頁版的設定）、--perf-keep=0（不留著色器）、--perf-warm=0（不預熱）、
 ##   --perf-low=0／1／2／3（直接用這一級畫質：0 最高、1 高、2 中、3 低，不自動調、不存檔）
 
 const NODE_NAME := "WebPerf"
@@ -69,10 +71,12 @@ var _floor := AUTO_BEST    # 「自動」最高只能到哪一級（試過跑不
 var _stuck := false        # 降了也沒有變順：這次開遊戲不再自動調
 var _scene: Node = null
 var _dpr_t := 0.0
+var _last_us := 0          # 上一格的時間（微秒）：FPS 用真的時間算
 var _settle := SETTLE
 var _win_t := 0.0          # 這一秒已經過了多久
 var _win_n := 0            # 這一秒畫了幾格
 var _win_worst := 0.0      # 這一秒最久的一格
+var _win_dts := PackedFloat32Array()   # 這一秒每一格花的時間（FPS 用中位數算，偶爾卡一下的幾格不會拉低）
 var _slow_n := 0           # 連續慢了幾秒
 var _fast_n := 0           # 連續順了幾秒
 var _fps_hist: Array = []  # 最近幾秒的 FPS（不含卡一下的那幾秒）
@@ -83,6 +87,15 @@ var _msaa_touched := false
 var _msaa_was := Viewport.MSAA_DISABLED
 var _msaa_default := -1    # 一開始的反鋸齒（專案設定，網頁版是關的）
 var _atlas := 0            # 網頁版現在的太陽影子貼圖大小（0＝沒動過）
+
+var warm := true           # 換場景時預熱（--perf-warm=0 關掉）
+var _warm_wait := -1       # 換場景後再等幾格才開始預熱（-1＝這個場景已經處理過）
+var _warm_tries := 0       # 等鏡頭出現最多等幾格
+var _warm_queue: Array = []   # 還沒放上去的預熱物件（一格放一批）
+var _warm_live: Array = []    # 已經放上去的：[節點, 再畫幾格就收]
+var _warm_cam: Camera3D = null
+var _warm_on := false         # 正在預熱（鏡頭找到了、東西還沒放完或還沒收）
+var _warm_light: Light3D = null
 
 var _shaders := {}         # 著色器程式碼的 hash -> 留著的 Shader
 var _base := {}            # 內建材質的設定組合 -> 留著的材質
@@ -136,12 +149,14 @@ static func find(tree: SceneTree) -> Node:
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	process_priority = 100000      # 在場景的 _process 之後才跑（_hold_suns 要蓋過場景自己設的影子距離）
 	if get_tree().has_meta(&"webperf_pending"):
 		get_tree().remove_meta(&"webperf_pending")
 	var args := OS.get_cmdline_user_args()
 	web = OS.has_feature("web") or "--perf-web" in args
 	keep_shaders = not "--perf-keep=0" in args
 	_headless = DisplayServer.get_name() == "headless"
+	warm = not "--perf-warm=0" in args and not _headless
 	_load_settings()
 	for a in args:
 		if a.begins_with("--perf-low="):
@@ -154,24 +169,47 @@ func _ready() -> void:
 		_on_node_added(n)
 	_apply()
 
-func _process(dt: float) -> void:
+func _process(_dt: float) -> void:
+	# 用真的經過的時間，不用 _process 的 dt：dt 會被 Engine.time_scale 放大縮小
+	# （按住 F 快轉 3 倍時 dt 也大 3 倍，FPS 會被算成只剩三分之一 → 誤以為跑不動而降畫質、卡一下）
+	var now_us := Time.get_ticks_usec()
+	var dt := clampf((now_us - _last_us) / 1e6, 0.0, 5.0) if _last_us > 0 else 0.0
+	_last_us = now_us
 	var cur := get_tree().current_scene
 	if cur != _scene:
 		_scene = cur
 		_settle = SETTLE
 		_reset_watch()
 		_fps_hist.clear()
+		_warm_stop()
+		_warm_wait = 2           # 新場景的 _ready 跑完、鏡頭設好之後才放
+		_warm_tries = 0
+	_warm_tick()
 	if _settle > 0.0:
 		_settle -= dt
 		if _settle <= 0.0:
 			_apply()              # 場景自己在 _ready 之後才打開的影子、光暈，再照畫質調一次
 	else:
 		_watch_fps(dt)
+	_hold_suns()
 	# 視窗搬到另一個螢幕、瀏覽器縮放改變時，縮放倍率會變
 	_dpr_t -= dt
 	if _dpr_t <= 0.0:
 		_dpr_t = 1.0
 		_update_scale()
+
+## 有些場景每一格自己設太陽影子的距離（選關地圖拉近拉遠）：記下它要的距離（調回來時用），再縮回去。
+## 這個節點的 process_priority 很大，在場景的 _process 之後才跑，所以畫面上用的是縮短的。
+func _hold_suns() -> void:
+	for i in range(_suns.size() - 1, -1, -1):
+		var d = _suns[i]
+		if not is_instance_valid(d) or not (d as DirectionalLight3D).has_meta(SUN_DIST_META):
+			_suns.remove_at(i)
+			continue
+		var sd := d as DirectionalLight3D
+		if not is_equal_approx(sd.directional_shadow_max_distance, SUN_OFF_DIST):
+			sd.set_meta(SUN_DIST_META, sd.directional_shadow_max_distance)
+			sd.directional_shadow_max_distance = SUN_OFF_DIST
 
 func _on_node_added(n: Node) -> void:
 	if n is Light3D:
@@ -297,6 +335,148 @@ func _base_key(m: BaseMaterial3D) -> String:
 func kept_count() -> int:
 	return _shaders.size() + _base.size() + _other.size()
 
+# ---------------------------------------------------------------- 5. 預熱：之後才會出現的材質，一進場就先畫一次
+#
+# Compatibility 渲染器（網頁版）第一次畫一種新的材質，要當場編好幾份著色器（一般、多個一起畫、影子各一份，
+# 再加上這個場景的燈光組合），網頁版每份要 20～100 毫秒，而且畫面要等它編完才能動。
+# 特效、粒子、浮出來的字、輸了的晚餐……都是玩到一半才第一次出現，那一格就會卡一下；第二局就不卡了（已經編好）。
+# 所以玩家覺得是「有時候會卡」。
+#
+# tools/record_warm.gd 先把每個場景玩一遍，記下出現過的每一種材質（材質本身、字、粒子），
+# 存成 assets/web/warm/<場景路徑>.scn：一堆很小的方塊、字和粒子，材質跟遊戲裡的一樣（貼圖換成 2×2 的空白）。
+# 換場景時（本來就在等新場景蓋好）把這份掛在鏡頭正前方、縮成 1/2000，畫 3 格再拿掉（見 _warm_root）：
+# 玩家看不到，但該編的著色器都在載入時編完了。已經編過的材質再畫一次幾乎不花時間（著色器有留著，見第 1 點）。
+# 沒有錄過的場景就什麼都不做。
+
+const WARM_DIR := "res://assets/web/warm/"
+const WARM_FRAMES := 3        # 每一批畫幾格才收（影子、透明、一般各一輪）
+const WARM_BATCH := 8         # 一格最多放幾個（都已經編過的話很快就跑完）
+const WARM_SLOW := 0.12       # 上一格超過這麼久（正在編）：下一格只放 1 個，慢的電腦也不會一格卡好幾秒
+var _warm_n := 1              # 這一格放幾個（看上一格花多久，1～WARM_BATCH）
+var _warm_last_us := 0
+const WARM_CAM_WAIT := 90     # 新場景的鏡頭最多等幾格
+
+## 這個場景的預熱檔（場景路徑換成檔名：res://levels/ice/stage_12/stage.tscn → levels__ice__stage_12__stage.scn）
+static func warm_path(scene_path: String) -> String:
+	return WARM_DIR + scene_path.trim_prefix("res://").get_basename().replace("/", "__") + ".scn"
+
+func _warm_tick() -> void:
+	if _warm_on and not is_instance_valid(_warm_cam):
+		_warm_stop()                   # 鏡頭被拿掉了（場景自己換鏡頭、刪掉）：剩下的不做了
+	if warming():
+		_settle = maxf(_settle, 1.5)   # 預熱時一直在編著色器、會卡：這段時間和之後一下子不看 FPS（不然會被當成跑不動而降畫質）
+	if _warm_wait > 0:
+		_warm_wait -= 1
+		if _warm_wait == 0:
+			_warm_start()
+	if not _warm_queue.is_empty() and _warm_on:
+		# 一格放幾個：上一格很慢（剛編了新的著色器）就只放 1 個；很快（都編過了）就加倍，最多 WARM_BATCH 個
+		var now := Time.get_ticks_usec()
+		var took := (now - _warm_last_us) / 1e6 if _warm_last_us > 0 else 0.0
+		_warm_last_us = now
+		_warm_n = 1 if took > WARM_SLOW else mini(_warm_n * 2, WARM_BATCH)
+		for i in mini(_warm_n, _warm_queue.size()):
+			var n: Node = _warm_queue.pop_front()
+			if n is CanvasItem and not n is Node3D:
+				get_tree().root.add_child(n)
+			else:
+				_warm_root(n.has_meta(&"warm_lit")).add_child(n)
+			_warm_live.append([n, WARM_FRAMES])
+	for i in range(_warm_live.size() - 1, -1, -1):
+		var e: Array = _warm_live[i]
+		e[1] = int(e[1]) - 1
+		if int(e[1]) < 0:
+			if is_instance_valid(e[0]):
+				(e[0] as Node).queue_free()
+			_warm_live.remove_at(i)
+	if _warm_on and _warm_queue.is_empty() and _warm_live.is_empty():
+		_warm_stop()
+
+func _warm_start() -> void:
+	if not warm:
+		return
+	var cs := get_tree().current_scene
+	if cs == null or cs.scene_file_path == "":
+		return
+	var p := warm_path(cs.scene_file_path)
+	if not ResourceLoader.exists(p):
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		_warm_tries += 1
+		if _warm_tries < WARM_CAM_WAIT:
+			_warm_wait = 1          # 鏡頭還沒出現（有些場景分好幾格蓋）：下一格再看
+		return
+	var ps := load(p) as PackedScene
+	if ps == null:
+		return
+	var w := ps.instantiate()
+	_warm_cam = cam
+	_warm_on = true
+	_warm_n = 1
+	_warm_last_us = 0
+	for grp in ["W3D", "W2D"]:
+		var g := w.get_node_or_null(grp)
+		if g == null:
+			continue
+		for c in g.get_children():
+			g.remove_child(c)
+			for d in [c] + c.find_children("*", "", true, false):
+				(d as Node).owner = null
+			_warm_queue.append(c)
+	w.free()
+
+## 預熱的東西都掛在鏡頭前、縮成看不見的節點底下。分兩群：
+##   一般的（鏡頭前 3 公尺）：只有場上的太陽照著——大部分東西是這樣畫的。
+##   錄的時候在點光源（燈籠、營火）旁邊的（鏡頭前 5 公尺）：旁邊放一盞很暗、只照得到 0.4 公尺的燈，
+##   被點光源照到的那一份著色器也先編好。兩群要分開：燈照到的和沒照到的是不同的著色器，兩種都要。
+func _warm_root(lit := false) -> Node3D:
+	var nm := "WebPerfWarmLit" if lit else "WebPerfWarm"
+	var r := _warm_cam.get_node_or_null(nm) as Node3D
+	if r == null:
+		r = Node3D.new()
+		r.name = nm
+		_warm_cam.add_child(r)
+		r.position = Vector3(0, 0, -5.0 if lit else -3.0)
+		r.scale = Vector3.ONE * 0.0005
+		if lit:
+			var o := OmniLight3D.new()
+			o.omni_range = 0.4
+			o.light_energy = 0.001
+			var cs := get_tree().current_scene
+			for l in (cs.find_children("*", "OmniLight3D", true, false) if cs else []):
+				o.shadow_enabled = (l as Light3D).shadow_enabled   # 影子設定跟場上的燈一樣（影子也是另一份著色器）
+				break
+			o.position = r.position
+			_warm_cam.add_child(o)
+			_warm_light = o
+	return r
+
+## 收掉（做完了、或換場景了）
+func _warm_stop() -> void:
+	for n in _warm_queue:
+		if is_instance_valid(n):
+			(n as Node).free()
+	_warm_queue.clear()
+	for e in _warm_live:
+		if is_instance_valid(e[0]):
+			(e[0] as Node).queue_free()
+	_warm_live.clear()
+	if _warm_cam != null and is_instance_valid(_warm_cam):
+		for nm in ["WebPerfWarm", "WebPerfWarmLit"]:
+			var r := _warm_cam.get_node_or_null(nm)
+			if r:
+				r.queue_free()
+	if _warm_light != null and is_instance_valid(_warm_light):
+		_warm_light.queue_free()
+	_warm_light = null
+	_warm_cam = null
+	_warm_on = false
+
+## 預熱還在進行嗎（測試用）
+func warming() -> bool:
+	return _warm_wait > 0 or not _warm_queue.is_empty() or not _warm_live.is_empty()
+
 # ---------------------------------------------------------------- 2～3. 照畫質調整解析度、影子、光暈、反鋸齒
 
 const PSSM_META := &"webperf_pssm4"   # 太陽原本是 4 切片、被網頁版改成 2 切片的記號
@@ -376,6 +556,14 @@ func _update_atlas() -> void:
 ##   電腦版：最高、高＝照關卡原本的設定；中、低＝都不畫
 ##   網頁版：最高＝照原本的設定；高＝只有太陽（2 切片）；中、低＝都不畫
 ## 畫質關掉的影子、改掉的切片都會做記號，調回來的時候還原
+##
+## 太陽的影子「不畫」不是把 shadow_enabled 關掉，而是把影子的距離縮到 SUN_OFF_DIST（鏡頭前半公尺，什麼都照不到）：
+## 開關 shadow_enabled 會讓每一種材質的著色器都換一個版本、全部重編（網頁版一次卡 1～3 秒，「自動」在玩到一半降畫質時就會卡住）；
+## 縮距離著色器不用換，影子那一輪也幾乎沒有東西要畫，省下來的跟關掉差不多。
+const SUN_OFF_DIST := 0.5
+const SUN_DIST_META := &"webperf_sun_dist"   # 太陽的影子被縮短了：記著原本的距離，調回來時還原
+var _suns: Array = []                        # 被縮短影子的太陽（場景自己每一格改距離的話，見 _hold_suns）
+
 func _tune_light(l: Light3D) -> void:
 	var sun := l is DirectionalLight3D
 	if sun:
@@ -386,6 +574,19 @@ func _tune_light(l: Light3D) -> void:
 		elif low == 0 and d.has_meta(PSSM_META):
 			d.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 			d.remove_meta(PSSM_META)
+		if low >= 2 and d.shadow_enabled and not d.has_meta(SUN_DIST_META):
+			d.set_meta(SUN_DIST_META, d.directional_shadow_max_distance)
+			d.directional_shadow_max_distance = SUN_OFF_DIST
+			if not d in _suns:
+				_suns.append(d)
+		elif low <= 1 and d.has_meta(SUN_DIST_META):
+			d.directional_shadow_max_distance = float(d.get_meta(SUN_DIST_META))
+			d.remove_meta(SUN_DIST_META)
+			_suns.erase(d)
+		if d.has_meta(OFF_META):       # 舊的做法（關掉 shadow_enabled）留下的記號：還原
+			d.shadow_enabled = true
+			d.remove_meta(OFF_META)
+		return
 	var want: bool
 	if web:
 		want = low == 0 or (low == 1 and sun)
@@ -553,6 +754,7 @@ func _reset_watch() -> void:
 	_win_t = 0.0
 	_win_n = 0
 	_win_worst = 0.0
+	_win_dts.clear()
 	_slow_n = 0
 	_fast_n = 0
 
@@ -567,13 +769,19 @@ func _watch_fps(dt: float) -> void:
 	_win_t += dt
 	_win_n += 1
 	_win_worst = maxf(_win_worst, dt)
+	_win_dts.append(dt)
 	if _win_t < 1.0:
 		return
-	var fps := _win_n / _win_t
+	# 用「一般的一格」花多久來算（中位數）：第一次出現的特效編著色器、載入東西那幾格卡一下，
+	# 不代表這台電腦跑不動，降畫質也沒用（而且降畫質本身也要花時間）
+	_win_dts.sort()
+	var mid := _win_dts[_win_dts.size() / 2]
+	var fps := 1.0 / maxf(mid, 0.001)
 	var stalled := _win_worst > STALL
 	_win_t = 0.0
 	_win_n = 0
 	_win_worst = 0.0
+	_win_dts.clear()
 	if stalled:
 		return                       # 卡一下（載入、編著色器、切回分頁）：這一秒不算
 	_fps_hist.append(fps)
