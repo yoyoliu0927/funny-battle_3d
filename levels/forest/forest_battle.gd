@@ -128,7 +128,16 @@ func _look_k() -> float:
 
 # ---------------------------------------------------------------- 建立
 
+## 家豪只有三顆心（共用設定 BIRD_MAX_HP，一顆心 = HEART_HP 點血）。森林三關原本是照 10 點血調的，
+## 共用的踢一下扣一顆心、重踢扣兩顆，在這裡太痛（第一關照解法放也會輸），所以森林的人一律減半：
+## 踢一下扣半顆心、重踢扣一顆心。
+const KICK_DAMAGE := HEART_HP * 0.5
+const HEAVY_DAMAGE := HEART_HP
+
 func _level_setup() -> void:
+	for f in enemies:
+		f.kick_damage = KICK_DAMAGE
+		f.heavy_damage = HEAVY_DAMAGE
 	want_trees = _want_trees()
 	tree_cap = _tree_cap()
 	want_smoke = _want_smoke()

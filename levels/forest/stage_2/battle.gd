@@ -43,7 +43,7 @@ func _objectives() -> Array:
 	return [
 		{"id": "all", "text": "打倒所有人"},
 		{"id": "burnt_le_0", "text": "一棵樹都沒燒掉", "end": true},
-		{"id": "hp_ge_6", "text": "家豪還剩 3 顆心以上", "end": true},
+		{"id": "hp_ge_4", "text": "家豪還剩 2 顆心以上", "end": true},
 	]
 
 func _tutorial_steps() -> Array:
