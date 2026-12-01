@@ -1,5 +1,7 @@
 // 用無頭 Chrome 把網頁版整個遊戲走一遍，記下每一個編過的著色器（原始碼、在哪個場景第一次用到）。
-//   node tools/web_shaders/record.mjs <網址> <輸出.json> <專案資料夾>
+//   node tools/web_shaders/record.mjs <網址> <輸出.json> <專案資料夾> [--short]
+// --short：只走「開機 → 標題 → 開場劇情 → 農莊 → 世界地圖」（record.sh 用它在畫質「中」再錄一次：
+// 選關地圖在中、低畫質會把擺設合成「調色盤」，那幾個著色器只有中、低才用到）
 // 由 record.sh 呼叫（它會先匯出一份掛了 rec_nav.gd 的網頁版、開好本機伺服器）。
 // 走的路線：開機 → 標題 → 開場劇情 → 農莊 → 世界地圖 → 每一章「開場劇情 → 每一關 → 結尾劇情」→ 最後的結局。
 // 關卡清單從 levels/<章>/chapter.gd 讀，劇情場景從 levels/ice/story/ 找，加了新關卡不用改這裡。
@@ -9,7 +11,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const [url, out, root] = process.argv.slice(2);
+const [url, out, root, mode] = process.argv.slice(2);
+const SHORT = mode === '--short';
 if (!url || !out || !root) {
   console.error('用法：node record.mjs <網址> <輸出.json> <專案資料夾>');
   process.exit(1);
@@ -40,7 +43,7 @@ const steps = [
   ['wait', 8],
   ['key', 'KeyM'], ['wait', 5], ['key', 'Escape'], ['wait', 3],
 ];
-for (const ch of CHAPTERS) {
+for (const ch of SHORT ? [] : CHAPTERS) {
   const op = `${STORY}${ch}_opening.tscn`;
   if (resExists(op)) {
     steps.push(['go', op], ['spamUntil', 'Space', 1.5, 'RSCENE res://levels/', 120], ['wait', 4]);
@@ -55,10 +58,14 @@ for (const ch of CHAPTERS) {
   steps.push(['go', 'res://scenes/level_select.tscn'], ['wait', 6]);
 }
 const ending = 'res://levels/heaven/ending/ending.tscn';
-if (resExists(ending)) {
+if (!SHORT && resExists(ending)) {
   steps.push(['go', ending], ['spamUntil', 'Space', 1.5, 'RSCENE res://scenes/level_select.tscn', 180], ['wait', 4]);
 }
-steps.push(['go', 'res://scenes/level_select.tscn'], ['wait', 8]);
+if (SHORT) {
+  steps.push(['key', 'KeyM'], ['wait', 10], ['key', 'Escape'], ['wait', 6]);   // 世界地圖：主題島全部蓋好、合成調色盤
+} else {
+  steps.push(['go', 'res://scenes/level_select.tscn'], ['wait', 8]);
+}
 
 // ───── 錄著色器（在遊戲的網頁載入之前裝好）─────
 const REC = `(function () {

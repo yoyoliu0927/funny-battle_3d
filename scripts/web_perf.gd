@@ -36,6 +36,7 @@ extends Node
 ## 5. 預熱（所有平台，無頭模式除外）：換場景時把「這個場景之後才會出現的材質」先畫一次，見下面「5. 預熱」那一段。
 ##    開機那一次，網頁的載入畫面等預熱做完才收（標題畫面一出來就是順的）。
 ## 6. 網頁版：開機時把「整個遊戲的著色器清單」交給網頁，讓瀏覽器在背景平行先編好，見下面「6. 著色器清單」那一段。
+##    網頁版另外照畫質限制畫布解析度（縮放倍率最多：高 2、中 1.5、低 1 倍，見 _update_dpr_cap）。
 ## 7. 按 F4：畫面左上角顯示效能數字（FPS、最慢一格、繪製次數、畫質、顯示卡），給測試的人截圖回報，再按一次收起來。
 ##    其他腳本想看現在的畫質等級：WebPerf.level(get_tree())（0 最高～3 低；還沒裝好當作「高」）。
 ##
@@ -284,6 +285,21 @@ func _apply_sun(d: DirectionalLight3D) -> void:
 	var v := _sun_dist(float(d.get_meta(SUN_DIST_META)))
 	d.directional_shadow_max_distance = v
 	d.set_meta(SUN_SET_META, v)
+	_sun_casters(d, low >= 2)
+
+## 中、低：太陽的影子縮到半公尺還不夠——引擎照樣把影子那一輪畫一遍（關卡裡的三角形多一倍：霧山 2 703k → 344k、
+## 森林 2 406k → 194k）。所以也把「誰會投影子」（shadow_caster_mask）設成沒有：那一輪什麼都不用畫。
+## 跟縮距離一樣，著色器不用換、不用重編（shadow_enabled 還是開著）。調回高、最高時還原
+const SUN_MASK_META := &"webperf_sun_mask"
+func _sun_casters(d: DirectionalLight3D, off: bool) -> void:
+	if not "shadow_caster_mask" in d:
+		return
+	if off and not d.has_meta(SUN_MASK_META):
+		d.set_meta(SUN_MASK_META, d.shadow_caster_mask)
+		d.shadow_caster_mask = 0
+	elif not off and d.has_meta(SUN_MASK_META):
+		d.shadow_caster_mask = int(d.get_meta(SUN_MASK_META))
+		d.remove_meta(SUN_MASK_META)
 
 func _on_node_added(n: Node) -> void:
 	if n is Light3D:
@@ -571,7 +587,11 @@ func _send_shader_pack() -> void:
 	if _pack_sent or not OS.has_feature("web") or _headless:
 		return
 	_pack_sent = true
-	if "--perf-pack=0" in OS.get_cmdline_user_args() or not ResourceLoader.exists(SHADER_PACK):
+	if "--perf-pack=0" in OS.get_cmdline_user_args():
+		JavaScriptBridge.eval("window.fbShaders && window.fbShaders.off()", true)
+		return
+	# 網頁的載入外殼裡已經有同一份清單（tools/web_shaders/pack.mjs 寫進去的）：網頁一打開就解好、遊戲一建好 WebGL 就在背景編了
+	if bool(JavaScriptBridge.eval("!!(window.fbShaders && window.fbShaders.has())", true)) or not ResourceLoader.exists(SHADER_PACK):
 		return
 	var r := load(SHADER_PACK)
 	var b64 := str(r.get_meta(&"pack", "")) if r != null else ""
@@ -643,14 +663,13 @@ func _stats_tick(dt: float) -> void:
 	var med := a[a.size() / 2] if a.size() > 0 else 0.0
 	var worst := a[a.size() - 1] if a.size() > 0 else 0.0
 	var vp := get_tree().root
-	var sz := vp.get_visible_rect().size
 	var cs := get_tree().current_scene
-	_stats_label.text = "FPS %d（最慢一格 %d ms）\n繪製 %d 次・物件 %d・三角形 %dk\n畫質 %s・3D 解析度 %d%%・畫面 %d×%d（縮放 %.2f）\n顯示卡 %s\n%s" % [
+	_stats_label.text = "FPS %d（最慢一格 %d ms）\n繪製 %d 次・物件 %d・三角形 %dk\n畫質 %s・3D 解析度 %d%%・畫布 %d×%d 像素（倍率 %.2f）\n顯示卡 %s\n%s" % [
 		roundi(1.0 / maxf(med, 0.0001)), roundi(worst * 1000.0),
 		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 		int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
 		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)) / 1000,
-		quality_label(), roundi(vp.scaling_3d_scale * 100.0), int(sz.x), int(sz.y), DisplayServer.screen_get_scale(),
+		quality_label(), roundi(vp.scaling_3d_scale * 100.0), DisplayServer.window_get_size().x, DisplayServer.window_get_size().y, DisplayServer.screen_get_scale(),
 		gpu_name if gpu_name != "" else "?",
 		cs.scene_file_path.trim_prefix("res://").trim_prefix("levels/").trim_prefix("scenes/").trim_suffix(".tscn").trim_suffix("/stage") if cs != null else ""]
 
@@ -667,10 +686,22 @@ func _apply() -> void:
 		_tune_light(l as Light3D)
 	for e in root.find_children("*", "WorldEnvironment", true, false):
 		_tune_env(e as WorldEnvironment)
+	_update_dpr_cap()
 	_scale_key = -1.0
 	_update_scale()
 	_update_msaa()
 	_update_atlas()
+
+## 網頁版：畫布解析度的上限（縮放倍率最多幾倍）。高解析度的筆電螢幕倍率可能到 2.5 倍以上，
+## 1600×900 的視窗畫布就有 4096×2304（940 萬像素）：3D 雖然照視窗大小畫，最後放大、介面、瀏覽器複製畫面
+## 都要做 940 萬像素，內顯光這個就很吃力（同學的 Iris Xe 在農莊 15 FPS 時倍率是 2.56）。
+## 交給載入外殼（assets/web/loading_shell.html 的 fbDprCap），Godot 讀到的倍率不會超過它，畫布跟著縮小；
+## 字會稍微軟一點，3D 的解析度不變。最高、高（2 倍以上的螢幕才有差）幾乎看不出來
+const DPR_CAPS := [0.0, 2.0, 1.5, 1.0]   # 最高（不限）、高、中、低
+
+func _update_dpr_cap() -> void:
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.fbDprCap && window.fbDprCap(%s)" % str(DPR_CAPS[clampi(low, 0, 3)]), true)
 
 ## 3D 解析度。網頁版：最高＝螢幕全解析度；其他＝螢幕像素 ÷ 縮放倍率（低再 ×75%）。電腦版：低＝75%
 func _update_scale() -> void:
@@ -765,6 +796,8 @@ func _tune_light(l: Light3D) -> void:
 			d.remove_meta(SUN_DIST_META)
 			d.remove_meta(SUN_SET_META)
 			_suns.erase(d)
+		if low < 2:
+			_sun_casters(d, false)
 		if d.has_meta(OFF_META):       # 舊的做法（關掉 shadow_enabled）留下的記號：還原
 			d.shadow_enabled = true
 			d.remove_meta(OFF_META)

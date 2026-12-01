@@ -15,6 +15,7 @@ extends Node
 
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 const LoadingCard := preload("res://scripts/ui/loading_card.gd")   # 換場景時的「載入中」
+const WebPerf := preload("res://scripts/web_perf.gd")
 const INTRO_SCENE := "res://scenes/intro.tscn"
 const SETTINGS_PATH := "user://settings.cfg"
 const PROGRESS_PATH := "user://progress.cfg"
@@ -770,6 +771,8 @@ func _go_intro() -> void:
 
 func _process(dt: float) -> void:
 	dt = minf(dt, 0.05)
+	if WebPerf.shell_up():
+		dt = 0.0        # 網頁版的載入畫面還蓋著：開場動畫停在第一格，載入畫面收掉才開始（不然慢的電腦在後面偷偷播掉一半）
 	_t += dt
 	if _state == "done":
 		# 標題收掉之後：氣球雞往上飄走，幾秒後整個拿掉

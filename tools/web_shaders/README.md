@@ -30,7 +30,9 @@ GODOT=/Applications/Godot.app/Contents/MacOS/Godot bash tools/web_shaders/record
 
 它做的事：把專案複製到暫存資料夾、掛上 `rec_nav.gd`（讓錄音程式可以直接跳場景）、匯出網頁版，
 用無頭 Chrome 走一遍：開機 → 標題 → 開場劇情 → 農莊 → 世界地圖 → 每一章的開場劇情、每一關、結尾劇情 → 結局，
-記下每個編過的 program（`record.mjs`），再打包（`pack.mjs`）。
+記下每個編過的 program（`record.mjs`）；再用畫質「中」走一小段（開機到世界地圖，`record.mjs --short`）——
+選關地圖在中、低畫質會把擺設合成「調色盤」（`scripts/static_batch.gd`），那幾個著色器只有中、低才用到，
+無頭 Chrome 自動選的是「高」。兩次的結果一起打包（`pack.mjs`）。
 關卡清單是從 `levels/<章>/chapter.gd` 的 `STAGES` 讀的，加了關卡不用改錄音程式。
 
 ## 檔案
