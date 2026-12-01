@@ -13,9 +13,28 @@ extends CanvasLayer
 ##   await card.shown                        # 卡片已經完整畫在畫面上了
 ##   get_tree().change_scene_to_file(path)   # 換完它自己收
 
+##
+## plain = true：只有一片黑、很快淡進來（沒有頭像和字）。按了「回地圖」，畫面馬上有反應，
+## 不會停在最後一幀讓人以為按鍵沒收到；新場景蓋好就淡掉。用 LoadingCard.fade_to(get_tree(), path)。
+
 signal shown
 
 const UIStyle := preload("res://scripts/ui/ui_style.gd")   # 全遊戲共用的介面美術
+const PLAIN_FADE_IN := 0.12      # plain：淡成黑要多久
+const SELF_PATH := "res://scripts/ui/loading_card.gd"
+
+var plain := false
+
+## 淡成黑再換場景（plain）。同一時間只會有一張
+static func fade_to(tree: SceneTree, path: String) -> void:
+	if tree == null or tree.root.has_node("SceneFade"):
+		return
+	var card = load(SELF_PATH).new()
+	card.name = "SceneFade"
+	card.plain = true
+	tree.root.add_child(card)
+	await card.shown
+	tree.change_scene_to_file(path)
 const PORTRAIT := "res://assets/ui/jiahao_portrait.png"
 const FADE_IN := 0.2
 const FADE_OUT := 0.45
@@ -45,9 +64,9 @@ func _ready() -> void:
 	_size = roundf(120.0 * u)
 	_hop = roundf(16.0 * u)
 	_bg = ColorRect.new()
-	_bg.color = Color.BLACK
+	_bg.color = Color(0, 0, 0, 0.0 if plain else 1.0)
 	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bg.mouse_filter = Control.MOUSE_FILTER_STOP if plain else Control.MOUSE_FILTER_IGNORE   # 淡出前不要再點到舊畫面
 	add_child(_bg)
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -81,6 +100,7 @@ func _ready() -> void:
 	_label.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_box.add_child(_label)
+	_box.visible = not plain
 	_animate()
 	RenderingServer.frame_post_draw.connect(_on_drawn)
 
@@ -95,8 +115,10 @@ func _process(dt: float) -> void:
 	dt = minf(dt, MAX_DT)
 	_t += dt
 	if _out < 0.0:
-		_in = minf(_in + dt / FADE_IN, 1.0)
+		_in = minf(_in + dt / (PLAIN_FADE_IN if plain else FADE_IN), 1.0)
 		_box.modulate.a = _in
+		if plain:
+			_bg.color.a = _in
 		if _full_drawn and not _emitted:
 			_emitted = true
 			shown.emit()

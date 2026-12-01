@@ -4420,6 +4420,12 @@ func _bump(dir: Vector3) -> void:
 	_bump_t = 0.25
 	_play("bump")
 
+## 一進場家豪就站在家門口（看完開場回到農莊就是這樣）：還沒走開之前，在家按 Enter 不重播開場。
+## 看劇情一直按 Enter／空白往下的人，劇情一結束多按的那幾下會落在家門口，又重播一次開場；
+## 慢的電腦蓋地圖要好幾秒，蓋的時候按的都排在後面，一蓋好就重播、一直重播（看起來像卡在開場出不來）。
+## 走開再走回來就可以重看。-1：還沒看（第一次跑 _process 時看）；1：站在家門口還沒走開；0：沒事
+var _spawn_home := -1
+
 ## Enter：世界地圖上是登島；島上是開始這一關（商店：進去；家：重看開場）
 func start_selected() -> bool:
 	if _starting or entries.is_empty() or _busy():
@@ -4435,7 +4441,7 @@ func start_selected() -> bool:
 			open_shop()
 			return _starting
 		"home":
-			if not ResourceLoader.exists(INTRO_SCENE):
+			if not ResourceLoader.exists(INTRO_SCENE) or _spawn_home != 0:
 				return false
 			_starting = true
 			_play_detached("start")
@@ -4689,6 +4695,12 @@ func _step(d: int) -> void:
 		walk_to(stage_sel + d)
 
 func _process(dt: float) -> void:
+	if _spawn_home != 0 and not entries.is_empty():
+		var at_home := String(_st_now().get("kind", "")) == "home"
+		if _spawn_home < 0:
+			_spawn_home = 1 if at_home else 0
+		elif not at_home:
+			_spawn_home = 0
 	if _title_bgm != null:
 		_title_music_tick(dt)
 	if not _snd_todo.is_empty():

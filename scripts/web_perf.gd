@@ -34,9 +34,11 @@ extends Node
 ##    auto_cap（自動最高只能到哪一級）。等級的數字：0 最高、1 高、2 中、3 低。
 ##
 ## 5. 預熱（所有平台，無頭模式除外）：換場景時把「這個場景之後才會出現的材質」先畫一次，見下面「5. 預熱」那一段。
+##    開機那一次，網頁的載入畫面等預熱做完才收（標題畫面一出來就是順的）。
+## 6. 網頁版：開機時把「整個遊戲的著色器清單」交給網頁，讓瀏覽器在背景平行先編好，見下面「6. 著色器清單」那一段。
 ##
 ## 測試用參數（放在 `--` 後面）：--perf-web（桌面版也套用網頁版的設定）、--perf-keep=0（不留著色器）、--perf-warm=0（不預熱）、
-##   --perf-low=0／1／2／3（直接用這一級畫質：0 最高、1 高、2 中、3 低，不自動調、不存檔）
+##   --perf-low=0／1／2／3（直接用這一級畫質：0 最高、1 高、2 中、3 低，不自動調、不存檔）、--perf-pack=0（不交著色器清單）
 
 const NODE_NAME := "WebPerf"
 const SCRIPT_PATH := "res://scripts/web_perf.gd"
@@ -96,6 +98,7 @@ var _warm_live: Array = []    # 已經放上去的：[節點, 再畫幾格就收
 var _warm_cam: Camera3D = null
 var _warm_on := false         # 正在預熱（鏡頭找到了、東西還沒放完或還沒收）
 var _warm_light: Light3D = null
+var _warm_total := 0          # 這個場景的預熱一共幾個（載入畫面報進度用）
 
 var _shaders := {}         # 著色器程式碼的 hash -> 留著的 Shader
 var _base := {}            # 內建材質的設定組合 -> 留著的材質
@@ -130,11 +133,47 @@ static func shell_progress(done: int, total: int) -> void:
 	if shell_up():
 		JavaScriptBridge.eval("window.jiahaoBuild && window.jiahaoBuild(%d, %d)" % [done, total])
 
-## 第一個畫面好了：叫載入畫面淡出（之後再叫也沒事）
+## 第一個畫面好了：叫載入畫面淡出（之後再叫也沒事）。
+## 預熱（第 5 點）還在做的話先不淡出，等它做完再收：預熱那幾格在編著色器、很頓，藏在載入畫面後面，
+## 標題畫面一出來就是順的（不然玩家一進來的第一眼就在卡）。
 static func shell_ready() -> void:
+	if not shell_up():
+		return
+	var wp = find(Engine.get_main_loop() as SceneTree)
+	if wp != null and wp.warm:
+		if not wp._shell_hold:
+			wp._shell_hold = true
+			wp._shell_t = 0.0
+			wp._shell_after = SHELL_AFTER_FRAMES
+		return
+	_shell_close()
+
+static func _shell_close() -> void:
 	if shell_up():
 		_shell_up = false
 		JavaScriptBridge.eval("window.jiahaoGameReady && window.jiahaoGameReady()")
+
+const SHELL_MAX_WAIT := 25.0      # 預熱再久也只等這麼久（保險）
+const SHELL_AFTER_FRAMES := 3     # 預熱做完再多畫幾格（剛拿掉預熱物件那一格）才收
+var _shell_hold := false
+var _shell_t := 0.0
+var _shell_after := 0
+
+## 載入畫面在等預熱：做完（或等太久）就收掉，等的時候在載入畫面上報進度
+func _shell_tick(dt: float) -> void:
+	if not _shell_hold:
+		return
+	_shell_t += dt
+	if warming() and _shell_t < SHELL_MAX_WAIT:
+		var total := _warm_total
+		if total > 0:
+			JavaScriptBridge.eval("window.jiahaoWarm && window.jiahaoWarm(%d, %d)" % [total - _warm_queue.size(), total])
+		return
+	_shell_after -= 1
+	if _shell_after > 0 and _shell_t < SHELL_MAX_WAIT:
+		return
+	_shell_hold = false
+	_shell_close()
 
 ## 先不要看 FPS（開機分格蓋地圖、合成音效這類故意卡一下的時候）：不然會被當成這台電腦跑不動而降畫質
 func hold_watch() -> void:
@@ -163,6 +202,7 @@ func _ready() -> void:
 			low = clampi(int(a.substr(11)), 0, 3)
 			_forced = true
 	print("WebPerf: 畫質 %s（顯示卡：%s）" % [quality_label(), gpu_name if gpu_name != "" else "?"])
+	_send_shader_pack()
 	get_tree().node_added.connect(_on_node_added)
 	# 裝上之前就已經在樹裡的東西也看一次（例如直接從關卡場景開始跑）
 	for n in get_tree().root.find_children("*", "", true, false):
@@ -184,7 +224,10 @@ func _process(_dt: float) -> void:
 		_warm_stop()
 		_warm_wait = 2           # 新場景的 _ready 跑完、鏡頭設好之後才放
 		_warm_tries = 0
+		if cur != null:
+			_want_shaders(cur.scene_file_path)
 	_warm_tick()
+	_shell_tick(dt)
 	if _settle > 0.0:
 		_settle -= dt
 		if _settle <= 0.0:
@@ -207,9 +250,32 @@ func _hold_suns() -> void:
 			_suns.remove_at(i)
 			continue
 		var sd := d as DirectionalLight3D
-		if not is_equal_approx(sd.directional_shadow_max_distance, SUN_OFF_DIST):
-			sd.set_meta(SUN_DIST_META, sd.directional_shadow_max_distance)
-			sd.directional_shadow_max_distance = SUN_OFF_DIST
+		if not is_equal_approx(sd.directional_shadow_max_distance, float(sd.get_meta(SUN_SET_META, -1.0))):
+			sd.set_meta(SUN_DIST_META, sd.directional_shadow_max_distance)   # 場景自己改了距離：記下它要的
+			_apply_sun(sd)
+
+## 這一級畫質要不要管太陽影子的距離（_sun_dist）
+func _sun_managed() -> bool:
+	return low >= 2 or (web and low == 1)
+
+## 場景要畫到 want 公尺，這一級畫質實際畫到哪裡：
+## 中、低：0.5 公尺（等於不畫影子，但不用關 shadow_enabled，見 _tune_light）。
+## 網頁版「高」：場景設得很遠（超過 SUN_WEB_LONG，選關地圖、農莊、標題畫面設 90～幾百公尺）才縮到 SUN_WEB_HIGH。
+##   Compatibility 渲染器裡，在太陽影子範圍內的每個東西都要多畫好幾次（影子兩個切片各一次、再加一次「有影子的太陽」的打光），
+##   整張地圖的每棵樹、每個箱子都多畫三次（農莊 2160 → 不畫影子 1035 次）。只畫近的：家豪和身邊的東西照樣有影子。
+##   關卡（arena_world 照場地大小設 45～80 公尺，整個場地都要有影子）、劇情不動。
+## 最高、電腦版的高：照場景自己設的。
+func _sun_dist(want: float) -> float:
+	if low >= 2:
+		return minf(want, SUN_OFF_DIST)
+	if web and low == 1 and want > SUN_WEB_LONG:
+		return SUN_WEB_HIGH
+	return want
+
+func _apply_sun(d: DirectionalLight3D) -> void:
+	var v := _sun_dist(float(d.get_meta(SUN_DIST_META)))
+	d.directional_shadow_max_distance = v
+	d.set_meta(SUN_SET_META, v)
 
 func _on_node_added(n: Node) -> void:
 	if n is Light3D:
@@ -415,6 +481,7 @@ func _warm_start() -> void:
 	_warm_on = true
 	_warm_n = 1
 	_warm_last_us = 0
+	_warm_total = 0
 	for grp in ["W3D", "W2D"]:
 		var g := w.get_node_or_null(grp)
 		if g == null:
@@ -424,6 +491,7 @@ func _warm_start() -> void:
 			for d in [c] + c.find_children("*", "", true, false):
 				(d as Node).owner = null
 			_warm_queue.append(c)
+	_warm_total = _warm_queue.size()
 	w.free()
 
 ## 預熱的東西都掛在鏡頭前、縮成看不見的節點底下。分兩群：
@@ -476,6 +544,36 @@ func _warm_stop() -> void:
 ## 預熱還在進行嗎（測試用）
 func warming() -> bool:
 	return _warm_wait > 0 or not _warm_queue.is_empty() or not _warm_live.is_empty()
+
+# ---------------------------------------------------------------- 6. 著色器清單（網頁版）
+#
+# 網頁版第一次畫一種材質要當場編著色器，一個一個排隊編、編的時候整個遊戲停住；Windows 的瀏覽器還要經過
+# Direct3D 再編一次，一個幾十到幾百毫秒。第 5 點的預熱只是把「什麼時候編」挪到換場景那一下，編的時間還是要花。
+# 網頁的載入外殼（assets/web/loading_shell.html 最上面那段 fbShaders）可以用瀏覽器的平行編譯
+# （在瀏覽器自己的背景執行緒編，不卡遊戲）先把著色器編好，遊戲要用的時候直接拿編好的。
+# 它要事先知道「會用到哪些著色器」：tools/web_shaders 把網頁版整個遊戲走一遍錄下來，存成 SHADER_PACK。
+# 這裡開機時交給網頁（它照遊戲的順序在背景編），換場景時叫它先編這個場景的。
+# 清單是 Godot 產生的著色器原始碼：引擎、材質、燈光設定改了，舊的那幾個就對不上（照原本的方式編，不會壞），
+# 改了美術或特效之後重錄一次比較好（說明在 tools/web_shaders/README.md）。
+
+const SHADER_PACK := "res://assets/web/shader_pack.tres"
+var _pack_sent := false
+
+func _send_shader_pack() -> void:
+	if _pack_sent or not OS.has_feature("web") or _headless:
+		return
+	_pack_sent = true
+	if "--perf-pack=0" in OS.get_cmdline_user_args() or not ResourceLoader.exists(SHADER_PACK):
+		return
+	var r := load(SHADER_PACK)
+	var b64 := str(r.get_meta(&"pack", "")) if r != null else ""
+	if b64 != "":
+		JavaScriptBridge.eval("window.fbShaders && window.fbShaders.load('%s')" % b64, true)
+
+## 這個場景的著色器先編（清單裡有的話）
+func _want_shaders(scene_path: String) -> void:
+	if _pack_sent and scene_path != "":
+		JavaScriptBridge.eval("window.fbShaders && window.fbShaders.want(%s)" % JSON.stringify(scene_path), true)
 
 # ---------------------------------------------------------------- 2～3. 照畫質調整解析度、影子、光暈、反鋸齒
 
@@ -554,7 +652,7 @@ func _update_atlas() -> void:
 
 ## 一盞燈的影子：
 ##   電腦版：最高、高＝照關卡原本的設定；中、低＝都不畫
-##   網頁版：最高＝照原本的設定；高＝只有太陽（2 切片）；中、低＝都不畫
+##   網頁版：最高＝照原本的設定；高＝只有太陽（2 切片；選關地圖這種設得很遠的只畫鏡頭附近 SUN_WEB_HIGH 公尺）；中、低＝都不畫
 ## 畫質關掉的影子、改掉的切片都會做記號，調回來的時候還原
 ##
 ## 太陽的影子「不畫」不是把 shadow_enabled 關掉，而是把影子的距離縮到 SUN_OFF_DIST（鏡頭前半公尺，什麼都照不到）：
@@ -562,6 +660,9 @@ func _update_atlas() -> void:
 ## 縮距離著色器不用換，影子那一輪也幾乎沒有東西要畫，省下來的跟關掉差不多。
 const SUN_OFF_DIST := 0.5
 const SUN_DIST_META := &"webperf_sun_dist"   # 太陽的影子被縮短了：記著原本的距離，調回來時還原
+const SUN_SET_META := &"webperf_sun_set"     # 這裡最後設的距離（跟現在的不一樣＝場景自己又改了）
+const SUN_WEB_HIGH := 40.0                    # 網頁版「高」：場景設得很遠的太陽影子，縮到鏡頭附近這麼遠（見 _sun_dist）
+const SUN_WEB_LONG := 85.0                    # 設得比這個遠才縮（關卡最多 80 公尺，不動）
 var _suns: Array = []                        # 被縮短影子的太陽（場景自己每一格改距離的話，見 _hold_suns）
 
 func _tune_light(l: Light3D) -> void:
@@ -574,14 +675,16 @@ func _tune_light(l: Light3D) -> void:
 		elif low == 0 and d.has_meta(PSSM_META):
 			d.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 			d.remove_meta(PSSM_META)
-		if low >= 2 and d.shadow_enabled and not d.has_meta(SUN_DIST_META):
-			d.set_meta(SUN_DIST_META, d.directional_shadow_max_distance)
-			d.directional_shadow_max_distance = SUN_OFF_DIST
+		if _sun_managed() and d.shadow_enabled:
+			if not d.has_meta(SUN_DIST_META):
+				d.set_meta(SUN_DIST_META, d.directional_shadow_max_distance)
+			_apply_sun(d)
 			if not d in _suns:
 				_suns.append(d)
-		elif low <= 1 and d.has_meta(SUN_DIST_META):
+		elif not _sun_managed() and d.has_meta(SUN_DIST_META):
 			d.directional_shadow_max_distance = float(d.get_meta(SUN_DIST_META))
 			d.remove_meta(SUN_DIST_META)
+			d.remove_meta(SUN_SET_META)
 			_suns.erase(d)
 		if d.has_meta(OFF_META):       # 舊的做法（關掉 shadow_enabled）留下的記號：還原
 			d.shadow_enabled = true

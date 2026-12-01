@@ -30,6 +30,7 @@ const TutorialPopup := preload("res://scripts/ui/tutorial_popup.gd")
 const Coach := preload("res://scripts/ui/coach.gd")      # 當下提示（道具欄上方，做到就收）
 const ViewToggle := preload("res://scripts/battle/view_toggle.gd")
 const Registry := preload("res://scripts/registry.gd")
+const LoadingCard := preload("res://scripts/ui/loading_card.gd")   # 回地圖時先淡成黑（fade_to）
 const Progress := preload("res://scripts/progress.gd")
 const LEVEL_SELECT_SCENE := "res://scenes/level_select.tscn"
 
@@ -594,7 +595,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("back_to_map"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		get_tree().change_scene_to_file(LEVEL_SELECT_SCENE)
+		LoadingCard.fade_to(get_tree(), LEVEL_SELECT_SCENE)   # 先淡成黑：地圖要蓋一下子，畫面停住會以為沒按到
 		return
 	for n in mini(items.size(), 9):
 		if event.is_action_pressed("skill_%d" % (n + 1)):
