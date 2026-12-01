@@ -15,7 +15,7 @@ const MAP_SCRIPT := "res://levels/fort/map_isles.gd"
 const STARS_SCRIPT := "res://levels/fort/fort_battle.gd"
 const STAGES := [
 	{"title": "偷襲！", "desc": "守衛面向缺口站著：家豪走進他的紅色扇形，會被一腳踢倒。在守衛背後撒飼料，讓家豪繞過去偷襲。", "scene": "stage_0/stage.tscn"},
-	{"title": "蹦！飛鴨飛鴨", "desc": "兩個守衛守著城門。把飼料撒在城外的砲口前，家豪會鑽進砲管；瞄準守衛，發射！", "scene": "stage_1/stage.tscn"},
+	{"title": "蹦！飛鴨飛鴨", "desc": "兩個守衛一前一後守著要塞。用飼料帶家豪繞過他們的視線、鑽進大砲；瞄準守衛，發射！", "scene": "stage_1/stage.tscn"},
 	{"title": "三座炮塔", "desc": "三座炮塔都要拿下：巨石撞倒，或讓家豪爬梯子上去佔領。", "scene": "stage_2/stage.tscn"},
 	{"title": "指揮官的院子", "desc": "從要塞把家豪射到東邊院子的高台上，打倒指揮官。", "scene": "stage_3/stage.tscn"},
 	# 第 4 小關「風」（stage_4）拿掉了，指揮官的院子是最後一關。檔案還在 stage_4/，要放回來把這一行加回去：
