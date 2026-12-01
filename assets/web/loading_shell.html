@@ -857,9 +857,36 @@ body {
 // 2. 鍵盤焦點：遊戲只收「遊戲畫面（canvas）」上的按鍵。載入中點過畫面（戳家豪、點 itch 的框），
 //    焦點會跑到網頁本身，載入畫面收掉之後按鍵都進不了遊戲（玩家說「鍵盤不會動」）。
 //    所以按鍵的時候焦點不在遊戲畫面上，就把焦點拉回來，這一下也補送進遊戲。
-//    整個遊戲框沒有焦點時（itch 的頁面還沒點過遊戲），下面顯示「點一下遊戲畫面」。
+//    整個遊戲框沒有焦點時（itch 的頁面還沒點過遊戲），上面顯示「點一下遊戲畫面」。
+//
+// 3. 畫布解析度上限（fbDprCap）：Godot 照 window.devicePixelRatio 決定畫布有幾個像素。高解析度的筆電螢幕
+//    （或放大顯示）倍率可能到 2.5 倍以上：1600×900 的視窗畫布變成 4096×2304（940 萬像素），3D 雖然照視窗大小畫，
+//    最後放大、介面、瀏覽器自己複製畫面都要做 940 萬像素，內顯光這個就很吃力。
+//    遊戲照畫質告訴這裡上限（scripts/web_perf.gd：最高不限、高 2、中 1.5、低 1），Godot 讀到的倍率就不會超過它，
+//    畫布馬上跟著縮小（字會稍微軟一點，3D 的解析度不變）。
 (function () {
 	'use strict';
+
+	// ───── 3. 畫布解析度上限 ─────
+	(function () {
+		const d = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio') || Object.getOwnPropertyDescriptor(Window.prototype, 'devicePixelRatio');
+		if (!d || !d.get || !d.configurable) {
+			window.fbDprCap = function () {};
+			return;
+		}
+		let cap = 0;
+		Object.defineProperty(window, 'devicePixelRatio', {
+			configurable: true,
+			enumerable: d.enumerable,
+			get: function () {
+				const r = d.get.call(window);
+				return cap > 0 ? Math.min(r, cap) : r;
+			},
+		});
+		window.fbDprCap = function (c) {
+			cap = c > 0 ? c : 0;
+		};
+	}());
 
 	// ───── 2. 鍵盤焦點 ─────
 	let gameRunning = false;
@@ -917,6 +944,12 @@ body {
 	const BUSY_MS = 22;      // 一格超過這麼久算慢（低於 45 FPS）
 	const BUSY_HOLD = 800;   // 慢了之後多久才恢復
 	const PER_TICK = 2;      // 一次最多送出幾個（送出很快，真正的編譯在瀏覽器的背景執行緒）
+	const BOOT_LIVE = 12;    // 載入畫面還蓋著（玩家看不到遊戲畫面）：全速編，遊戲慢也不讓
+	const BOOT_PER_TICK = 6;
+	function loadingUp() {
+		const st = document.getElementById('status');
+		return !!st && !st.classList.contains('bye');
+	}
 	const P = WebGL2RenderingContext.prototype;
 	const O = {};            // 原本的函式
 	for (const n of Object.getOwnPropertyNames(P)) {
@@ -1037,8 +1070,10 @@ body {
 			}
 		}
 		let n = 0;
-		const cap = performance.now() - lastSlow < BUSY_HOLD ? BUSY_LIVE : MAX_LIVE;
-		while (live.length < cap && n < PER_TICK) {
+		const boot = loadingUp();
+		const cap = boot ? BOOT_LIVE : (performance.now() - lastSlow < BUSY_HOLD ? BUSY_LIVE : MAX_LIVE);
+		const per = boot ? BOOT_PER_TICK : PER_TICK;
+		while (live.length < cap && n < per) {
 			const e = next();
 			if (!e) {
 				break;

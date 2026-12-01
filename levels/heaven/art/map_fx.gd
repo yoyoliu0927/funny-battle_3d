@@ -17,6 +17,11 @@ var _t := 0.0
 var _wl: Node3D
 var _wr: Node3D
 
+## 選關地圖合併零件用（scripts/level_select.gd 的 _flatten_pieces）：這個節點底下的零件都跟著它一起轉、飄、飛，
+## 可以合成一個網格；只有回傳的這些（仙鶴的翅膀）自己另外動，不合
+func batch_skip() -> Array:
+	return [_wl, _wr].filter(func(n): return n != null)
+
 func _ready() -> void:
 	_home = position
 	_wl = find_child("WingL", true, false) as Node3D

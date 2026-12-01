@@ -248,6 +248,16 @@ var _go_rect := Rect2()      # 世界地圖下方「登島」按鈕在畫面上�
 var _tag_rects: Array = []   # 世界地圖上每張島牌在畫面上的位置
 var _ov_isle: _Pad           # 島上的那一層介面（站點徽章、泡泡）
 var _ov_map: _Pad            # 世界地圖的那一層介面（島牌）
+var _ov_hud: _Pad            # 標題、右上角的按鈕、右下角的按鍵提示：內容變了才重畫（見 _hud_state）
+var _hud_sig: Array = []     # 上次畫 _ov_hud 時的狀態
+var _hud_age := 0.0          # 距離上次重畫 _ov_hud 幾秒
+var _hud_twinkles: Array = []   # 標題列上要一閃一閃的小星光 [位置, 大小]：位置跟著 _ov_hud 算，每格畫在 _overlay
+var _memo := {}              # 介面每格都要的進度數字（星星、下一站、島牌內容）：算一次留 MEMO_TIME 秒
+var _memo_t := 0.0
+var _hover_mp := Vector2(-1, -1)   # 上次看滑鼠指到什麼的位置
+var _hover_t := 0.0
+var _region_runs: Array = []  # 南北分界線在世界座標上的幾段（_region_line）
+var _feather_shapes := {}    # 羽毛的形狀（以羽毛根為原點）：[大小, 角度] → [外框, 虛線]
 var _ring: MeshInstance3D    # 世界地圖上圈住目前那座島的光圈
 var _ring_mat: StandardMaterial3D
 var _ring_edge: StandardMaterial3D
@@ -334,6 +344,8 @@ var _floats: Array = []      # 海上漂的東西（北方的浮冰、南方的�
 
 func _ready() -> void:
 	WebPerf.install(get_tree())
+	StaticBatch.palette = WebPerf.level(get_tree()) >= 2   # 畫質中、低：合併時同色系材質併成調色盤（離開這個場景就關掉，見 _exit_tree）
+	StaticBatch.palette_live = true
 	# 剛破完一章回到地圖：先播那一章的結尾動畫（播完會再回到地圖），地圖先不蓋
 	var story_end := _story_ending_on_return()
 	if story_end != "":
@@ -720,6 +732,14 @@ func _ch_cleared(ch: Dictionary) -> bool:
 
 ## 這座島在哪一區："hub"（主島）、"north"、"south"、"dev"（開發版才有的範例島）
 func _region(e: int) -> String:
+	var mk := "rg:%d" % e
+	if _memo.has(mk):
+		return _memo[mk]
+	var r := _region_now(e)
+	_memo[mk] = r
+	return r
+
+func _region_now(e: int) -> String:
 	if _is_hub(e):
 		return "hub"
 	var ch: Dictionary = entries[e].ch
@@ -1039,6 +1059,7 @@ func _place_row(list: Array, sizes: Dictionary, sign: float, base: float, rise: 
 
 ## 世界地圖的鏡頭：往下看 MAP_PITCH，退到所有的島都進得了畫面
 func _fit_map_camera() -> void:
+	_region_runs = []
 	var lo := Vector2(INF, INF)
 	var hi := Vector2(-INF, -INF)
 	for w in worlds:
@@ -1162,6 +1183,11 @@ var _low_map_view := false      # 現在是不是世界地圖（拉遠）視角
 var _proxy_level := -1          # 上次照哪一級畫質設替身的切換距離
 
 func _low_detail_tick(dt: float) -> void:
+	if _critter_on and not _critter_new.is_empty():
+		for n in _critter_new:
+			if is_instance_valid(n) and (n as Node).is_inside_tree():
+				_critter_one(n as GeometryInstance3D)
+		_critter_new.clear()
 	if _low_cull:
 		_low_flush()
 		var mv := _zoom > 0.5
@@ -1184,20 +1210,64 @@ func _low_detail_tick(dt: float) -> void:
 		_proxy_ranges()              # 中、低：主題島的替身早一點換上（LOW_PROXY）
 	_proxy_level = lv
 	var want: bool = lv >= 3
-	if want == _low_cull:
+	if want != _low_cull:
+		_low_cull = want
+		if want:
+			_low_apply(self)
+			get_tree().node_added.connect(_low_on_added)
+		else:
+			get_tree().node_added.disconnect(_low_on_added)
+			_low_new.clear()
+			_low_mid.clear()
+			for n in _low_saved:
+				if is_instance_valid(n):
+					(n as GeometryInstance3D).visibility_range_end = float(_low_saved[n])
+			_low_saved.clear()
+	_critter_set(lv == 2)          # 「低」的小東西本來就 LOW_DIST 外不畫，角色也算在內；放在「低」還原之後（不然會被蓋掉）
+
+## 畫質「中」：雞、居民、企鵝這些小角色離鏡頭超過 CRITTER_FAR 公尺就不畫（家豪不算）。
+## 世界地圖從幾百公尺外往下看，牠們只有一兩個像素，一隻卻要畫十幾、二十幾次（一個零件一次）：地圖上兩百多次繪製。
+## 在島上（鏡頭離家豪二十幾公尺）整座農莊都在範圍內，看起來一樣；拉遠到世界地圖的途中才不見。只改「看得見的距離」，不用重編著色器
+const CRITTER_FAR := 120.0
+var _critter_on := false
+var _critters := {}             # 改過的零件 → 原本的 visibility_range_end
+var _critter_new: Array = []    # 開著時才進場的零件（下一格再看：剛進場時還沒掛好）
+
+func _critter_set(on: bool) -> void:
+	if on == _critter_on:
 		return
-	_low_cull = want
-	if want:
-		_low_apply(self)
-		get_tree().node_added.connect(_low_on_added)
+	_critter_on = on
+	if on:
+		for g in find_children("*", "GeometryInstance3D", true, false):
+			_critter_one(g as GeometryInstance3D)
+		get_tree().node_added.connect(_critter_added)
 	else:
-		get_tree().node_added.disconnect(_low_on_added)
-		_low_new.clear()
-		_low_mid.clear()
-		for n in _low_saved:
-			if is_instance_valid(n):
-				(n as GeometryInstance3D).visibility_range_end = float(_low_saved[n])
-		_low_saved.clear()
+		get_tree().node_added.disconnect(_critter_added)
+		_critter_new.clear()
+		for g in _critters:
+			if is_instance_valid(g):
+				(g as GeometryInstance3D).visibility_range_end = float(_critters[g])
+		_critters.clear()
+
+func _critter_added(n: Node) -> void:
+	if n is GeometryInstance3D and is_ancestor_of(n):
+		_critter_new.append(n)
+
+func _critter_one(g: GeometryInstance3D) -> void:
+	if _critters.has(g) or (g.visibility_range_end > 0.0 and g.visibility_range_end <= CRITTER_FAR) or g.visibility_range_begin > 0.0:
+		return
+	var p: Node = g
+	var depth := 0
+	while p != null and p != self and depth < 10:
+		if p == _hero:
+			return
+		var sc = p.get_script()
+		if (sc != null and String((sc as Script).resource_path).ends_with("/characters.gd")) or String(p.scene_file_path).get_file().begins_with("animal-"):
+			_critters[g] = g.visibility_range_end
+			g.visibility_range_end = CRITTER_FAR
+			return
+		p = p.get_parent()
+		depth += 1
 
 func _low_on_added(n: Node) -> void:
 	if n is GeometryInstance3D and is_ancestor_of(n):
@@ -1220,6 +1290,20 @@ func _low_apply(root: Node) -> void:
 	var themes := _low_theme_roots()
 	for g in root.find_children("*", "GeometryInstance3D", true, false):
 		_low_one(g as GeometryInstance3D, keep, themes)
+
+## 純裝飾的小動畫（丹穴山的仙鶴、浮石，levels/heaven/art/map_fx.gd）和雲朵：「低」時不管多大，離鏡頭 LOW_FX_DIST 以外就不畫
+## （隔著海看丹穴山，雲和小動畫就要畫七、八十次）。蓋住還沒開放的島的雲（_clouds）在保留名單裡，不動
+const LOW_FX_DIST := 40.0
+func _low_fx(n: Node) -> bool:
+	var p := n
+	while p != null and p != self:
+		if String(p.scene_file_path).get_file().begins_with("cloud_puff"):
+			return true
+		var sc = p.get_script()
+		if sc != null and String((sc as Script).resource_path).ends_with("/map_fx.gd"):
+			return true
+		p = p.get_parent()
+	return false
 
 ## 一定要畫的：家豪、船、標題畫面、站點圓墊、地標、旗子、雲（它們底下的東西也算）
 func _low_keep_set() -> Dictionary:
@@ -1250,6 +1334,15 @@ func _low_one(gi: GeometryInstance3D, keep: Dictionary, themes: Array) -> void:
 	if gi is Label3D or gi is Sprite3D or gi is GPUParticles3D or gi is CPUParticles3D or _low_saved.has(gi):
 		return
 	if gi.visibility_range_begin > 0.0 or (gi.visibility_range_end > 0.0 and gi.visibility_range_end <= LOW_DIST):
+		return
+	if _low_fx(gi):
+		var q: Node = gi
+		while q != null and q != self:
+			if keep.has(q):
+				return
+			q = q.get_parent()
+		_low_saved[gi] = gi.visibility_range_end
+		gi.visibility_range_end = LOW_FX_DIST
 		return
 	var box := gi.global_transform * gi.get_aabb()
 	var size := maxf(box.size.x, maxf(box.size.y, box.size.z))
@@ -1292,6 +1385,13 @@ func _flatten_pieces(root: Node) -> void:
 	for c in root.get_children():
 		if c is Node3D and String(c.scene_file_path) != "" and _static_piece(c):
 			_merge_piece(c)
+		elif c is Node3D and c.has_method("batch_skip"):
+			# 整個一起動的小動畫（丹穴山的 map_fx：自己轉、上下飄、仙鶴繞圈）：底下的零件跟著它動，合成它底下的一個網格
+			# （樣子、動作都一樣，繪製次數從一個零件一次變成一種材質一次）；batch_skip 回傳的（仙鶴翅膀）自己另外動，不合
+			var skip := {}
+			for n in c.call("batch_skip"):
+				skip[n] = true
+			StaticBatch.merge(c as Node3D, c.get_children(), false, skip)
 		else:
 			_flatten_pieces(c)
 
@@ -1335,29 +1435,41 @@ func _merge_piece(piece: Node3D) -> void:
 				mat = mi.get_surface_override_material(s)
 			if mat == null:
 				mat = mi.mesh.surface_get_material(s)
-			var key := "%d|%d|%d" % [mat.get_instance_id() if mat else 0, mi.cast_shadow, mi.layers]
+			# 畫質中、低：只差顏色的平塗材質合進調色盤（見 static_batch.gd「調色盤合併」）
+			var pal := StaticBatch.palette_sig(mat)
+			var key := ("pal:%s|%d|%d" % [pal, mi.cast_shadow, mi.layers]) if pal != "" else ("%d|%d|%d" % [mat.get_instance_id() if mat else 0, mi.cast_shadow, mi.layers])
 			if not group_of.has(key):
 				group_of[key] = groups.size()
-				groups.append([mat, mi.cast_shadow, mi.layers])
+				groups.append([StaticBatch.palette_material(pal) if pal != "" else mat, mi.cast_shadow, mi.layers, pal])
 			var gi: int = group_of[key]
-			parts.append([mi.mesh, s, xf, gi])
-			sig.append("%s:%d:%s:%d" % [mesh_id, s, xf, gi])
+			parts.append([mi.mesh, s, xf, gi, mat])
+			sig.append("%s:%d:%s:%d:%s" % [mesh_id, s, xf, gi, pal])
 		done.append(mi)
 	if done.size() < 2:
 		return
 	var ck := "|".join(sig).hash()
-	var arrays: Array = _merge_cache.get(ck, [])
+	var has_pal := false
+	for g in groups:
+		has_pal = has_pal or String(g[3]) != ""
+	var arrays: Array = [] if has_pal else _merge_cache.get(ck, [])   # 調色盤的面記的是「第幾格」，不能拿上次的
+	var refs: Array = []     # 調色盤用到的原本材質，跟著合好的網格留著（不然沒人留的材質被釋放，那一格變黑）
 	if arrays.size() != groups.size():
 		var sts: Array = []
+		var pal_items: Array = []
 		for g in groups:
 			sts.append(SurfaceTool.new())
+			pal_items.append([])
 		for pt in parts:
-			# 頂點資料用 StaticBatch 存好的那份：網頁版每讀一次網格都要等顯示卡（同一個模型只讀一次）
-			(sts[pt[3]] as SurfaceTool).append_from(StaticBatch.source(pt[0], pt[1]), 0, pt[2])
+			if String(groups[pt[3]][3]) != "":
+				(pal_items[pt[3]] as Array).append([pt[0], pt[1], pt[2], pt[4]])
+			else:
+				# 頂點資料用 StaticBatch 存好的那份：網頁版每讀一次網格都要等顯示卡（同一個模型只讀一次）
+				(sts[pt[3]] as SurfaceTool).append_from(StaticBatch.source(pt[0], pt[1]), 0, pt[2])
 		arrays = []
-		for st in sts:
-			arrays.append((st as SurfaceTool).commit_to_arrays())
-		_merge_cache[ck] = arrays
+		for gi in groups.size():
+			arrays.append(StaticBatch.palette_arrays(pal_items[gi], refs) if String(groups[gi][3]) != "" else (sts[gi] as SurfaceTool).commit_to_arrays())
+		if not has_pal:
+			_merge_cache[ck] = arrays
 	# 影子設定、圖層一樣的放進同一個網格（通常整個模型只有一種），每種材質一個面
 	var meshes := {}      # "影子|圖層" → MeshInstance3D
 	for gi in groups.size():
@@ -1368,12 +1480,14 @@ func _merge_piece(piece: Node3D) -> void:
 			mi.name = "Merged"
 			mi.mesh = ArrayMesh.new()
 			mi.mesh.set_meta(&"batch_key", "piece:%d:%s" % [ck, nk])   # 整座島再合一次的時候認得它（不用從顯示卡讀）
+			if not refs.is_empty():
+				mi.mesh.set_meta(&"palette_refs", refs)
 			mi.cast_shadow = g[1]
 			mi.layers = g[2]
 			piece.add_child(mi)
 			meshes[nk] = mi
 		var am: ArrayMesh = (meshes[nk] as MeshInstance3D).mesh
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays[gi])
+		StaticBatch.add_surface(am, arrays[gi])
 		am.surface_set_material(am.get_surface_count() - 1, g[0])
 		StaticBatch.remember(am, am.get_surface_count() - 1, arrays[gi])
 	for mi in done:
@@ -1388,6 +1502,15 @@ static var _isle_keep := {}    # 第幾座島 → {key, root, hook, isle_roots, 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
 		_keep_isles()
+
+func _exit_tree() -> void:
+	if _critter_on:
+		get_tree().node_added.disconnect(_critter_added)
+		_critter_on = false
+	if _low_cull and get_tree().node_added.is_connected(_low_on_added):
+		get_tree().node_added.disconnect(_low_on_added)
+	StaticBatch.palette = false     # 調色盤只給選關地圖用（關卡的合併照原本）
+	StaticBatch.palette_live = false
 
 func _keep_isles() -> void:
 	for e in worlds.size():
@@ -1446,6 +1569,7 @@ func _isle_build_step() -> void:
 		2:
 			_batch_isle(worlds[e])
 			_proxy_ranges()
+			_region_runs = []          # 南北分界線照蓋好的島重算
 			if _low_cull:
 				_low_apply(worlds[e].root)
 			worlds[e].keep_key = _isle_key
@@ -3259,8 +3383,11 @@ func _build_ui() -> void:
 	# 前兩張跟著鏡頭拉遠拉近淡入淡出
 	_ov_isle = _pad(_layer, _paint_isle_layer, false)
 	_ov_map = _pad(_layer, _paint_map_layer, false)
+	# 標題、按鈕、按鍵提示另外一張：它們幾乎不會變，內容變了才重畫（網頁版每一個圓、每一條反鋸齒的線都是一次繪製，
+	# 每格重畫整排羽毛、按鈕要好幾毫秒）。會動的（羽毛旁的小星光、選船／時間面板、開船的介面）畫在上面那張 _overlay
+	_ov_hud = _pad(_layer, _paint_hud_layer, false)
 	_overlay = _pad(_layer, _paint_overlay, false)
-	for p in [_ov_isle, _ov_map, _overlay]:
+	for p in [_ov_isle, _ov_map, _ov_hud, _overlay]:
 		(p as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# 提示字卡
 	_toast = Label.new()
@@ -3283,7 +3410,17 @@ func _z() -> float:
 	return _zoom * _zoom * (3.0 - 2.0 * _zoom)
 
 ## 這個大關的星星：[拿到幾顆, 一共幾顆, 有沒有三星制度]
+## 介面每格都要畫島牌、星星數，進度在地圖上幾乎不會變：算一次留 MEMO_TIME 秒（_process 清掉）
+const MEMO_TIME := 0.5
 func _star_total(ch: Dictionary) -> Array:
+	var mk := "st:" + String(ch.get("id", ""))
+	if _memo.has(mk):
+		return _memo[mk]
+	var r := _star_total_now(ch)
+	_memo[mk] = r
+	return r
+
+func _star_total_now(ch: Dictionary) -> Array:
 	var have := 0
 	var maxn := 0
 	var starred := _star_table(ch) != null
@@ -3299,12 +3436,15 @@ func _star_total(ch: Dictionary) -> Array:
 ## 所有主題島加起來：[星星拿到幾顆, 星星一共幾顆, 0, 0]。還沒有三星制度的大關先算「過一關＝1 顆星」，
 ## 這樣地圖上只有一種進度符號（★），總數也算得到每座島
 func _star_all() -> Array:
+	if _memo.has("sa"):
+		return (_memo["sa"] as Array).duplicate()
 	var out := [0, 0, 0, 0]
 	for ent in entries:
 		if _playable(ent.ch) and not _is_example(ent.ch):
 			var t := _star_total(ent.ch)
 			out[0] += int(t[0])
 			out[1] += int(t[1])
+	_memo["sa"] = out.duplicate()
 	return out
 
 ## 手帳用的旅程進度（journal.gd 算貼紙要用）：星星、羽毛、過了幾個小關、買了幾件衣服
@@ -3391,7 +3531,7 @@ func _feather_chip(c: Control, u: float, pos: Vector2) -> Rect2:
 		if bool(f.get("final", false)) and not bool(f.have):
 			# 最後一根在最終章拿：金色虛線框＋一閃一閃的小星光
 			_feather(c, fp, 32 * u, 0.32, GOLD, false, true)
-			_twinkle(c, fp + Vector2(14 * u, -30 * u), 6.0 * u * (0.7 + 0.3 * sin(_t * 3.0)), Color(1, 0.86, 0.3))
+			_hud_twinkles.append([fp + Vector2(14 * u, -30 * u), 6.0 * u])      # 小星光每格畫在 _overlay（這一張不是每格重畫）
 		else:
 			_feather(c, fp, 32 * u, 0.32, f.col, bool(f.have))
 	_text_outlined(c, Vector2(r.position.x + 20 * u + step * fs.size() + 10 * u, r.position.y + 25 * u + 24 * u * 0.36), label, 24 * u, INK)
@@ -3422,14 +3562,34 @@ func _paint_overlay(c: Control) -> void:
 	if worlds.is_empty() or selected < 0:
 		return
 	var u := _u()
-	_paint_hud(c, u)
-	_paint_buttons(c, u)
-	_paint_keys(c, u)
+	for tw in _hud_twinkles:
+		_twinkle(c, tw[0], float(tw[1]) * (0.7 + 0.3 * sin(_t * 3.0)), Color(1, 0.86, 0.3))
 	if not _sail.is_empty():
 		_paint_sail_picker(c, u)
 		_paint_sail_hud(c, u)
 	_paint_yard(c, u)
 	_paint_tod(c, u)
+
+## 標題、按鈕、按鍵提示（_ov_hud）：只在 _hud_state 變了、或隔 HUD_REFRESH 秒才重畫
+func _paint_hud_layer(c: Control) -> void:
+	_hud_twinkles = []
+	if worlds.is_empty() or selected < 0:
+		return
+	var u := _u()
+	_paint_hud(c, u)
+	_paint_buttons(c, u)
+	_paint_keys(c, u)
+
+## _ov_hud 畫出來的樣子取決於這些：有一個變了就重畫（漏掉的也最多晚 HUD_REFRESH 秒）。
+## 開船、選船時每格都畫（_hud_state 回傳空的）
+const HUD_REFRESH := 0.5
+func _hud_state() -> Array:
+	if not _sail.is_empty() or not _yard.is_empty() or _snd_pop > 0.0:
+		return []
+	return [get_viewport().get_visible_rect().size, selected, _zoom > 0.5, _map, sound_muted(), _wallet,
+		_tod_on, _tod_open, HubTime.label(_tod_hour) if _tod_on else "", _tod_hour < 5.5 or _tod_hour >= 19.0,
+		(Engine.get_meta(KEYS_USED_META, {}) as Dictionary).size(), _idle_t > IDLE_HINT, _free_hub(),
+		_fishing.active, _dj.active, _journal.is_open()]
 
 ## 「下一步在這裡」的記號：一顆跳動的紅色驚嘆號（島上：下一關的徽章；世界地圖：還有關卡可以玩的島牌）
 func _next_mark(c: Control, at: Vector2, s: float) -> void:
@@ -3459,14 +3619,10 @@ func _next_banner(c: Control, tag: Rect2, s: float) -> void:
 func _feather(c: Control, base: Vector2, h: float, ang: float, col: Color, filled := true, gold := false) -> void:
 	var dir := Vector2(sin(ang), -cos(ang))
 	var side := Vector2(-dir.y, dir.x)
-	var pts := PackedVector2Array()
-	var n := 12
-	for i in n + 1:
-		var t := float(i) / n
-		pts.append(base + dir * h * (0.22 + 0.78 * t) + side * sin(pow(t, 0.75) * PI) * h * 0.21)
-	for i in range(n, -1, -1):
-		var t := float(i) / n
-		pts.append(base + dir * h * (0.22 + 0.78 * t) - side * sin(pow(t, 0.75) * PI) * h * 0.17)
+	# 外框（以羽毛根為原點）同樣的大小、角度只算一次：介面每格都畫十幾根
+	var shape: Array = _feather_shape(h, ang)
+	var at0 := Transform2D(0.0, base)
+	var pts: PackedVector2Array = at0 * (shape[0] as PackedVector2Array)
 	if filled:
 		c.draw_colored_polygon(pts, col)
 		var ring := pts.duplicate()
@@ -3480,15 +3636,46 @@ func _feather(c: Control, base: Vector2, h: float, ang: float, col: Color, fille
 		c.draw_line(base, base + dir * h * 0.97, col.darkened(0.5), maxf(h * 0.055, 1.4), true)
 		c.draw_circle(base + dir * h * 0.82 + side * h * 0.07, maxf(h * 0.05, 1.2), Color(1, 1, 1, 0.8))     # 一點亮光
 	else:
-		var ring2 := pts.duplicate()
-		ring2.append(pts[0])
 		var grey := Color(0.78, 0.58, 0.12, 0.95) if gold else Color(0.45, 0.42, 0.38, 0.75)
 		c.draw_colored_polygon(pts, Color(0.45, 0.42, 0.38, 0.10))
-		_dashes(c, ring2, grey, maxf(h * 0.05, 1.3), maxf(h * 0.12, 3.0), maxf(h * 0.08, 2.0))
+		var segs: PackedVector2Array = shape[1]
+		if segs.size() >= 2:
+			c.draw_multiline(at0 * segs, grey, maxf(h * 0.05, 1.3), true)       # 外框的虛線（跟 _dashes 一樣）
 		c.draw_line(base, base + dir * h * 0.9, Color(0.45, 0.42, 0.38, 0.45), maxf(h * 0.04, 1.1), true)
+
+## 羽毛的外框點（以羽毛根為原點）和外框虛線的每一段
+func _feather_shape(h: float, ang: float) -> Array:
+	var key := Vector2(h, ang)
+	var hit = _feather_shapes.get(key)
+	if hit != null:
+		return hit
+	var dir := Vector2(sin(ang), -cos(ang))
+	var side := Vector2(-dir.y, dir.x)
+	var pts := PackedVector2Array()
+	var n := 12
+	for i in n + 1:
+		var t := float(i) / n
+		pts.append(dir * h * (0.22 + 0.78 * t) + side * sin(pow(t, 0.75) * PI) * h * 0.21)
+	for i in range(n, -1, -1):
+		var t := float(i) / n
+		pts.append(dir * h * (0.22 + 0.78 * t) - side * sin(pow(t, 0.75) * PI) * h * 0.17)
+	var ring := pts.duplicate()
+	ring.append(pts[0])
+	var out := [pts, _dash_segs(ring, maxf(h * 0.12, 3.0), maxf(h * 0.08, 2.0))]
+	if _feather_shapes.size() > 64:
+		_feather_shapes.clear()
+	_feather_shapes[key] = out
+	return out
 
 ## 世界地圖上建議下一個去哪座島（只有這一座的島牌掛「下一站」）：先找玩到一半的，沒有就找還沒開始的；都全過了回傳 -1
 func _next_isle() -> int:
+	if _memo.has("ni"):
+		return int(_memo["ni"])
+	var r := _next_isle_now()
+	_memo["ni"] = r
+	return r
+
+func _next_isle_now() -> int:
 	var fresh := -1
 	var trip: Array = range(1, entries.size())
 	trip.sort_custom(func(a, b): return _trip_rank(a) < _trip_rank(b) if _trip_rank(a) != _trip_rank(b) else a < b)
@@ -3788,6 +3975,14 @@ func _paint_bubble(c: Control, u0: float) -> void:
 					_star(c, Vector2(text_x + 14 * u, row_y), 15 * u, GOLD if cleared else Color(0.85, 0.81, 0.73), Color("8a6410") if cleared else Color(0.62, 0.58, 0.52))
 				_bubble_key(c, u, r)
 func _tag_info(e: int) -> Dictionary:
+	var mk := "ti:%d" % e
+	if _memo.has(mk):
+		return _memo[mk]
+	var r := _tag_info_now(e)
+	_memo[mk] = r
+	return r
+
+func _tag_info_now(e: int) -> Dictionary:
 	var ent: Dictionary = entries[e]
 	var todo := _next_station(e) >= 0
 	if _is_hub(e):
@@ -3995,26 +4190,17 @@ func _paint_regions(c: Control, u: float) -> void:
 	# 分界線：在世界座標沿著 z = zline 取點，投影到畫面；碰到島（主島）就斷開
 	var seg := PackedVector2Array()
 	var ink := Color(1, 1, 1, 0.55)
-	var x := _map_center.x - 260.0
-	while x <= _map_center.x + 260.0:
-		var wz := zline + sin(x * 0.045) * 2.5
-		var inside := false
-		for w in worlds:
-			var c3: Vector3 = w.center
-			if Vector2((x - c3.x) / (float(w.rx) + 9.0), (wz - c3.z) / (float(w.rz) + 9.0)).length() < 1.0:
-				inside = true
-		if absf(x - hc.x) < float(hub.rx) + 30.0:
-			inside = true                    # 主島（連碼頭）左右都留白：分界線停在兩邊的岸外
-		var p3 := Vector3(x, 0.3, wz)
-		if inside or _cam.is_position_behind(p3):
-			if seg.size() >= 2:
-				_dashes(c, seg, ink, 3.0 * u, 16.0 * u, 11.0 * u)
-			seg = PackedVector2Array()
-		else:
-			seg.append(_cam.unproject_position(p3))
-		x += 4.0
-	if seg.size() >= 2:
-		_dashes(c, seg, ink, 3.0 * u, 16.0 * u, 11.0 * u)
+	for run in _region_line():
+		for p3 in (run as PackedVector3Array):
+			if _cam.is_position_behind(p3):
+				if seg.size() >= 2:
+					_dashes(c, seg, ink, 3.0 * u, 16.0 * u, 11.0 * u)
+				seg = PackedVector2Array()
+			else:
+				seg.append(_cam.unproject_position(p3))
+		if seg.size() >= 2:
+			_dashes(c, seg, ink, 3.0 * u, 16.0 * u, 11.0 * u)
+		seg = PackedVector2Array()
 	# 兩區的名字：貼在畫面左邊、分界線上下（島牌會避開這一塊，見 _paint_tags）
 	var ly := _cam.unproject_position(Vector3(_map_center.x - 120.0, 0.3, zline)).y
 	_region_zone = Rect2(Vector2(40.0 * u, ly - 78.0 * u), Vector2(262.0 * u, 184.0 * u))
@@ -4051,6 +4237,37 @@ func _paint_regions(c: Control, u: float) -> void:
 		var tip := Vector2(x0 + 18.0 * u, ay + (-14.0 if up else 14.0) * u)
 		c.draw_line(Vector2(tip.x, ay), tip, Color(info.col, 0.8), 3.0 * u, true)
 		c.draw_colored_polygon(PackedVector2Array([tip + Vector2(0, (-6.0 if up else 6.0) * u), tip + Vector2(-6 * u, 0), tip + Vector2(6 * u, 0)]), Color(info.col, 0.8))
+
+## 南北分界線在世界座標上的點，碰到島就斷成好幾段（島的位置、大小不會變，算一次留著）
+func _region_line() -> Array:
+	if not _region_runs.is_empty():
+		return _region_runs
+	var hub: Dictionary = worlds[0]
+	var hc: Vector3 = hub.center
+	var zline := hc.z
+	var runs: Array = []
+	var run := PackedVector3Array()
+	var x := _map_center.x - 260.0
+	while x <= _map_center.x + 260.0:
+		var wz := zline + sin(x * 0.045) * 2.5
+		var inside := false
+		for w in worlds:
+			var c3: Vector3 = w.center
+			if Vector2((x - c3.x) / (float(w.rx) + 9.0), (wz - c3.z) / (float(w.rz) + 9.0)).length() < 1.0:
+				inside = true
+		if absf(x - hc.x) < float(hub.rx) + 30.0:
+			inside = true                    # 主島（連碼頭）左右都留白：分界線停在兩邊的岸外
+		if inside:
+			if run.size() >= 2:
+				runs.append(run)
+			run = PackedVector3Array()
+		else:
+			run.append(Vector3(x, 0.3, wz))
+		x += 4.0
+	if run.size() >= 2:
+		runs.append(run)
+	_region_runs = runs
+	return runs
 
 ## 四角的小星光（閃粉）
 func _twinkle(c: Control, at: Vector2, r: float, col: Color) -> void:
@@ -4125,6 +4342,13 @@ func _paint_gulls(c: Control, u: float) -> void:
 
 ## 沿著一串點畫虛線（線段長 dash、空白 gap）
 func _dashes(c: Control, pts: PackedVector2Array, col: Color, w: float, dash: float, gap: float) -> void:
+	var segs := _dash_segs(pts, dash, gap)
+	if segs.size() >= 2:
+		c.draw_multiline(segs, col, w, true)      # 每一段的樣子跟一段一段 draw_line 一樣，只是一次畫完
+
+## 虛線的每一段（兩個點一段），給 draw_multiline
+func _dash_segs(pts: PackedVector2Array, dash: float, gap: float) -> PackedVector2Array:
+	var segs := PackedVector2Array()
 	var on := true
 	var left := dash
 	for i in pts.size() - 1:
@@ -4137,12 +4361,14 @@ func _dashes(c: Control, pts: PackedVector2Array, col: Color, w: float, dash: fl
 			var p0 := a.lerp(b, t / len)
 			var p1 := a.lerp(b, (t + step) / len)
 			if on:
-				c.draw_line(p0, p1, col, w, true)
+				segs.append(p0)
+				segs.append(p1)
 			t += step
 			left -= step
 			if left <= 0.0:
 				on = not on
 				left = dash if on else gap
+	return segs
 
 ## 世界地圖的底：淡淡的經緯虛線＋四周壓暗（像一張攤開的航海圖），畫在島牌下面
 func _paint_chart(c: Control, u: float) -> void:
@@ -4175,10 +4401,13 @@ func _paint_compass(c: Control, u: float) -> void:
 	c.draw_arc(o, r + 7.0 * u, 0, TAU, 64, PAPER_EDGE, 3.0 * u, true)
 	c.draw_arc(o, r, 0, TAU, 64, ink, 2.0 * u, true)
 	c.draw_arc(o, r * 0.80, 0, TAU, 48, Color(INK, 0.3), 1.4 * u, true)
+	var ticks := PackedVector2Array()
 	for i in 16:
 		var a := i * TAU / 16.0
 		var d := Vector2(cos(a), sin(a))
-		c.draw_line(o + d * r * (0.86 if i % 4 != 0 else 0.80), o + d * r, ink, 2.0 * u, true)
+		ticks.append(o + d * r * (0.86 if i % 4 != 0 else 0.80))
+		ticks.append(o + d * r)
+	c.draw_multiline(ticks, ink, 2.0 * u, true)      # 十六根刻度一次畫（樣子跟一根一根 draw_line 一樣）
 	for i in 4:
 		var a := -PI * 0.5 + i * PI * 0.5
 		var tip := o + Vector2(cos(a), sin(a)) * r * 0.72
@@ -5035,13 +5264,28 @@ func _process(dt: float) -> void:
 		if _toast_t <= 0.0:
 			_toast.text = ""
 			_toast.visible = false
+	# 滑鼠指到可以點的東西：手形游標。滑鼠沒動就每 0.2 秒看一次（鏡頭、雞會慢慢動），不用每格都算
 	var mp := get_viewport().get_mouse_position()
-	var hot := _snd_rect.has_point(mp) or _shop_rect.has_point(mp) or _map_rect.has_point(mp) or _time_rect.has_point(mp)
-	if not hot and _map:
-		hot = _isle_at(mp) >= 0
-	elif not hot:
-		hot = _start_rect.has_point(mp) or _node_at(mp) >= 0 or _life.hover_at(mp)
-	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if hot else Input.CURSOR_ARROW)
+	_hover_t += dt
+	if mp != _hover_mp or _hover_t >= 0.2:
+		_hover_mp = mp
+		_hover_t = 0.0
+		var hot := _snd_rect.has_point(mp) or _shop_rect.has_point(mp) or _map_rect.has_point(mp) or _time_rect.has_point(mp)
+		if not hot and _map:
+			hot = _isle_at(mp) >= 0
+		elif not hot:
+			hot = _start_rect.has_point(mp) or _node_at(mp) >= 0 or _life.hover_at(mp)
+		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if hot else Input.CURSOR_ARROW)
+	_memo_t += dt
+	if _memo_t >= MEMO_TIME:
+		_memo_t = 0.0
+		_memo.clear()
+	_hud_age += dt
+	var hs := _hud_state()
+	if hs.is_empty() or hs != _hud_sig or _hud_age >= HUD_REFRESH:
+		_hud_sig = hs
+		_hud_age = 0.0
+		_ov_hud.queue_redraw()
 	_overlay.queue_redraw()
 	_ov_isle.queue_redraw()
 	_ov_map.queue_redraw()
