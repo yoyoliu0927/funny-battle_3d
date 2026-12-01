@@ -3,6 +3,7 @@ extends Node3D
 ## 在背景載入下一個場景（Engine 的 meta "next_scene"），最少顯示 MIN_TIME 秒。
 
 const MIN_TIME := 2.0
+const UIStyle := preload("res://scripts/ui/ui_style.gd")   # 全遊戲共用的介面美術
 const TIPS := [
 	"提示：撒飼料可以把家豪引開，讓他一次只對上一個農夫。",
 	"提示：走進農夫前方的紅色區域就會被發現。",
@@ -18,10 +19,13 @@ var _label: Label
 var _bar: ColorRect
 var _bar_bg: ColorRect
 var _tip: Label
+var _requested := false
+var _frames := 0
 
 func _ready() -> void:
 	_target = String(Engine.get_meta("next_scene", "res://examples/farm/stage.tscn"))
-	ResourceLoader.load_threaded_request(_target)
+	# 先把載入畫面畫出來再開始載：網頁版沒有執行緒，「背景載入」其實會整個卡住，
+	# 在 _ready 就開始載的話，畫面會停在上一個場景、載完才看到這個載入畫面（見 _process）
 	_build_ground()
 	_build_crowd()
 	_build_ui()
@@ -124,8 +128,7 @@ func _build_ui() -> void:
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 8)
 	band.add_child(box)
-	var ls := LabelSettings.new()
-	ls.font_size = 28
+	var ls := UIStyle.ls(28, Color(1, 0.97, 0.9))
 	_label = Label.new()
 	_label.label_settings = ls
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -140,9 +143,7 @@ func _build_ui() -> void:
 	_bar.color = Color(1.0, 0.85, 0.35)
 	_bar.size = Vector2(0, 8)
 	_bar_bg.add_child(_bar)
-	var ts := LabelSettings.new()
-	ts.font_size = 18
-	ts.font_color = Color(1, 1, 1, 0.7)
+	var ts := UIStyle.ls(18, Color(1, 0.97, 0.9, 0.75))
 	_tip = Label.new()
 	_tip.label_settings = ts
 	_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -150,7 +151,13 @@ func _build_ui() -> void:
 	box.add_child(_tip)
 
 func _process(dt: float) -> void:
-	_t += dt
+	if not _requested:
+		_frames += 1
+		if _frames < 3:          # 載入畫面已經畫出來了才開始載
+			return
+		_requested = true
+		ResourceLoader.load_threaded_request(_target)
+	_t += dt                     # 卡住載入的那幾秒也算進「最少顯示時間」：載得久就不用再多等
 	var prog := []
 	var status := ResourceLoader.load_threaded_get_status(_target, prog)
 	var p: float = prog[0] if prog.size() > 0 else 0.0

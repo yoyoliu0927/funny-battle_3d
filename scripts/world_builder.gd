@@ -7,6 +7,7 @@ extends Node3D
 ##   坡頂平台   z ≈ -38 ~ -52，高度 18
 ##   岩壁       沿坡道左側（-X）一路錯落堆疊
 ##   遠景       三圈岩壁輪廓，距離 160 / 240 / 340 m，靠霧做出深度
+const _MeshData := preload("res://scripts/static_batch.gd")   # 網格資料不從顯示卡讀（見 static_batch.gd 開頭的說明）
 
 const TERRAIN_SIZE := 240.0
 const TERRAIN_RES := 200          # 每邊格數
@@ -28,6 +29,29 @@ var _rng := RandomNumberGenerator.new()
 var _heights := PackedFloat32Array()
 var _n := 0
 var _cell := 0.0
+
+## 地形快取：算高度和組地形網格是進關卡時最花時間的兩步（幾乎全部的載入時間）。
+## 同一張地形在這次執行期間只算一次，之後再進同一關、或共用同一張地形的其他小關，直接拿來用。
+## 只留最近用到的幾張，免得一路玩下來越佔越多記憶體。
+const TERRAIN_CACHE_MAX := 4
+static var _terrain_cache := {}        # 快取鍵 → {heights, mesh, shape}
+static var _terrain_cache_order: Array[String] = []
+
+## 這張地形的快取鍵。預設是「場地腳本 + 種子」：同一個腳本生出來的地形一定一樣。
+## 好幾個小關共用同一張地形（高度和地面顏色都一樣）時，在各自的場地腳本覆寫成同一個字串，就只會生成一次。
+## 地形會依執行當下的東西改變（例如讀存檔決定地形）時，回傳空字串關掉快取。
+func _terrain_cache_key() -> String:
+	var sc := get_script() as Script
+	if sc == null or sc.resource_path == "":
+		return ""
+	return "%s#%d" % [sc.resource_path, world_seed]
+
+static func _terrain_cache_put(key: String, entry: Dictionary) -> void:
+	_terrain_cache[key] = entry
+	_terrain_cache_order.erase(key)
+	_terrain_cache_order.append(key)
+	while _terrain_cache_order.size() > TERRAIN_CACHE_MAX:
+		_terrain_cache.erase(_terrain_cache_order.pop_front())
 
 var _rock_material: ShaderMaterial
 var _far_rock_material: ShaderMaterial
@@ -150,6 +174,10 @@ func _make_materials() -> void:
 func _build_heights() -> void:
 	_n = TERRAIN_RES + 1
 	_cell = TERRAIN_SIZE / TERRAIN_RES
+	var cached: Variant = _terrain_cache.get(_terrain_cache_key())
+	if cached != null:
+		_heights = cached.heights
+		return
 	_heights.resize(_n * _n)
 	for j in _n:
 		var z := -TERRAIN_SIZE * 0.5 + j * _cell
@@ -158,6 +186,12 @@ func _build_heights() -> void:
 			_heights[j * _n + i] = _raw_height(x, z)
 
 func _build_terrain() -> void:
+	var key := _terrain_cache_key()
+	var cached: Variant = _terrain_cache.get(key)
+	if cached != null:
+		_terrain_cache_put(key, cached)   # 剛用過，排到最後面
+		_add_terrain(cached.mesh, cached.shape)
+		return
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
@@ -182,13 +216,19 @@ func _build_terrain() -> void:
 
 			colors[k] = _terrain_weights(x, z, nrm)
 
+	indices.resize((_n - 1) * (_n - 1) * 6)
+	var w := 0
 	for j in _n - 1:
 		for i in _n - 1:
 			var a := j * _n + i
-			var b := a + 1
 			var c := a + _n
-			var d := c + 1
-			indices.append_array([a, b, c, b, d, c])
+			indices[w] = a
+			indices[w + 1] = a + 1
+			indices[w + 2] = c
+			indices[w + 3] = a + 1
+			indices[w + 4] = c + 1
+			indices[w + 5] = c
+			w += 6
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -198,7 +238,13 @@ func _build_terrain() -> void:
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var shape := _MeshData.cpu_mesh(arrays).create_trimesh_shape()   # 用手上的頂點做碰撞（不從顯示卡讀回來，見 _arrays_of）
+	if key != "":
+		_terrain_cache_put(key, {"heights": _heights, "mesh": mesh, "shape": shape})
+	_add_terrain(mesh, shape)
 
+## 把地形網格和碰撞放進場景（材質每次重新設定，因為各關的地面顏色可以不同）
+func _add_terrain(mesh: ArrayMesh, shape: Shape3D) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/terrain.gdshader")
 	mat.set_shader_parameter("detail_tex", load(TEX + "gravelly_sand_diff_1k.jpg"))
@@ -213,7 +259,7 @@ func _build_terrain() -> void:
 	var body := StaticBody3D.new()
 	body.name = "TerrainCollision"
 	var cs := CollisionShape3D.new()
-	cs.shape = mesh.create_trimesh_shape()
+	cs.shape = shape
 	body.add_child(cs)
 	_layout.add_child(body)
 
@@ -314,6 +360,7 @@ func make_rock_mesh(rng: RandomNumberGenerator, cuts: int, roughness: float, fla
 	arrays[Mesh.ARRAY_COLOR] = col
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	m.set_meta(&"cpu_arrays", arrays)      # 頂點資料留一份（做碰撞、合併時不用從顯示卡讀，見 _arrays_of）
 	return m
 
 ## 柱狀岩塊：4~6 邊形柱體，頂面斜切、側面微傾，做出參考圖那種方正的岩柱
@@ -377,6 +424,7 @@ func _flat_mesh(tris: Array, center: Vector3) -> ArrayMesh:
 	arrays[Mesh.ARRAY_COLOR] = col
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	m.set_meta(&"cpu_arrays", arrays)      # 頂點資料留一份（做碰撞、合併時不用從顯示卡讀，見 _arrays_of）
 	return m
 
 var _column_meshes: Array[ArrayMesh] = []
@@ -389,11 +437,11 @@ func _build_rock_variants() -> void:
 		# 少段數 + 多切面 → 大塊平面、稜角分明
 		var m := make_rock_mesh(r, r.randi_range(6, 10), r.randf_range(0.1, 0.2))
 		_rock_meshes.append(m)
-		_rock_shapes.append(m.create_convex_shape())
+		_rock_shapes.append(_convex_of(m))
 	for k in 14:
 		var c := make_column_mesh(r)
 		_column_meshes.append(c)
-		_column_shapes.append(c.create_convex_shape())
+		_column_shapes.append(_convex_of(c))
 
 func _ground_min(x: float, z: float, radius: float) -> float:
 	var h := _lh(x, z)
@@ -514,6 +562,7 @@ func _build_distant_layers() -> void:
 		{"r": 330.0, "count": 26, "w": Vector2(50, 90), "h": Vector2(100, 210)},
 	]
 	# 坡頂正後方的巨大岩山（參考圖中被霧籠罩的主峰）
+	var parts: Array = []      # [網格, Transform3D]，最後合併成一個網格
 	var mr := RandomNumberGenerator.new()
 	mr.seed = world_seed + 7
 	for k in 70:
@@ -522,12 +571,8 @@ func _build_distant_layers() -> void:
 		var spread := (1.0 - t * 0.6) * 90.0
 		var pos := Vector3(mr.randf_range(-spread, spread) - 10.0, -40.0 + hgt, -300.0 + mr.randf_range(-40.0, 40.0))
 		var sc := Vector3.ONE * mr.randf_range(28.0, 55.0) * Vector3(1.0, mr.randf_range(0.7, 1.2), 1.0)
-		var mi := MeshInstance3D.new()
-		mi.mesh = _rock_meshes[mr.randi() % _rock_meshes.size()]
-		mi.material_override = _far_rock_material
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.transform = Transform3D(Basis(Vector3.UP, mr.randf() * TAU).scaled_local(sc), pos)
-		node.add_child(mi)
+		var mesh: Mesh = _rock_meshes[mr.randi() % _rock_meshes.size()]
+		parts.append([mesh, Transform3D(Basis(Vector3.UP, mr.randf() * TAU).scaled_local(sc), pos)])
 	for layer in layers:
 		for k in layer.count:
 			var ang: float = (k + _rng.randf_range(-0.35, 0.35)) * TAU / float(layer.count)
@@ -536,12 +581,65 @@ func _build_distant_layers() -> void:
 			var w := _rng.randf_range(layer.w.x, layer.w.y)
 			var s := Vector3(w, _rng.randf_range(layer.h.x, layer.h.y), w * _rng.randf_range(0.6, 1.0))
 			var k2 := _rng.randi() % _rock_meshes.size()
-			var mi := MeshInstance3D.new()
-			mi.mesh = (_column_meshes if k2 % 2 == 0 else _rock_meshes)[k2 % 12]
-			mi.material_override = _far_rock_material
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.transform = Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled_local(s), pos)
-			node.add_child(mi)
+			var mesh: Mesh = (_column_meshes if k2 % 2 == 0 else _rock_meshes)[k2 % 12]
+			parts.append([mesh, Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled_local(s), pos)])
+	# 一百多座石山合併成一個網格：原本每座各畫一次（一百多次），現在一次畫完
+	var mi := MeshInstance3D.new()
+	mi.name = "Mountains"
+	mi.mesh = merge_meshes(parts)
+	mi.material_override = _far_rock_material
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mi)
+
+## 網格第一面的頂點資料。自己做的網格（make_rock_mesh 這類）做的時候就記在 meta "cpu_arrays"，直接拿；
+## 其他的要用 surface_get_arrays 從顯示卡讀回來（網頁版每讀一次都要等顯示卡把手上的事做完，一關幾百次就是好幾秒）
+static func _arrays_of(m: Mesh) -> Array:
+	if m.has_meta(&"cpu_arrays"):
+		return m.get_meta(&"cpu_arrays")
+	return m.surface_get_arrays(0)
+
+## 凸多面體碰撞形狀（跟 Mesh.create_convex_shape() 一樣，自己做的網格不從顯示卡讀）
+static func _convex_of(m: Mesh) -> Shape3D:
+	if m.has_meta(&"cpu_arrays"):
+		return _MeshData.cpu_mesh(m.get_meta(&"cpu_arrays")).create_convex_shape()
+	return m.create_convex_shape()
+
+## 把很多個 [網格, Transform3D] 合併成一個網格（只取每個網格的第一個面，頂點、法線、顏色）。
+## 給不會動、材質相同的一大堆東西用（遠景石山之類），可以把好幾百次繪製變成一次。
+func merge_meshes(parts: Array) -> ArrayMesh:
+	var pos := PackedVector3Array()
+	var nor := PackedVector3Array()
+	var col := PackedColorArray()
+	for pt in parts:
+		var m: Mesh = pt[0]
+		var xf: Transform3D = pt[1]
+		var nb := xf.basis.inverse().transposed()     # 法線要用反轉置，壓扁、拉長的石頭光線才對
+		var a := _arrays_of(m)
+		# 整串頂點、法線一次換座標（引擎內部算，比一個一個在腳本裡算快很多；網頁版尤其明顯）
+		var v: PackedVector3Array = xf * (a[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+		var n: PackedVector3Array = Transform3D(nb, Vector3.ZERO) * (a[Mesh.ARRAY_NORMAL] as PackedVector3Array)
+		for j in n.size():
+			n[j] = n[j].normalized()
+		var c = a[Mesh.ARRAY_COLOR]
+		var idx = a[Mesh.ARRAY_INDEX]
+		if (idx == null or idx.size() == 0) and c != null and c.size() == v.size():
+			pos.append_array(v)                         # 沒有索引（石頭都是這種）：整串接上去
+			nor.append_array(n)
+			col.append_array(c)
+			continue
+		var order: PackedInt32Array = idx if idx != null and idx.size() > 0 else PackedInt32Array(range(v.size()))
+		for i in order:
+			pos.append(v[i])
+			nor.append(n[i])
+			col.append(c[i] if c != null and c.size() > i else Color.WHITE)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = pos
+	arrays[Mesh.ARRAY_NORMAL] = nor
+	arrays[Mesh.ARRAY_COLOR] = col
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return out
 
 # ---------------------------------------------------------------- 植被
 
@@ -582,6 +680,7 @@ func _make_grass_mesh() -> ArrayMesh:
 	arrays[Mesh.ARRAY_COLOR] = col
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	m.set_meta(&"cpu_arrays", arrays)      # 頂點資料留一份（做碰撞、合併時不用從顯示卡讀，見 _arrays_of）
 	return m
 
 func _build_vegetation() -> void:

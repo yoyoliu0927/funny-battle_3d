@@ -6,7 +6,7 @@ extends Node
 ## 然後只覆寫底下「關卡可以覆寫」那一區的函式：要哪些道具、有哪些敵人、有什麼機關、輸贏條件、文字。
 ##
 ## 這裡負責的東西（每關都一樣）：
-##   - 準備 → 開打 → 結束 三個階段、Enter 開始、R 重試、M 回地圖
+##   - 準備 → 開打 → 結束 三個階段、Enter 開始、R 重試、M 回地圖、Esc／P／右上角按鈕 暫停選單（scripts/ui/pause_menu.gd）
 ##   - 道具欄（1~9 / 滾輪切換、左鍵施放、次數分準備／開打兩段、冷卻）
 ##   - 家豪的 AI（衝去打最近的敵人、吃飼料、挨打飛走、飛過圍欄和水、偷襲）
 ##   - 一般近戰敵人的 AI（巡邏、紅色偵測扇形、聽到打鬥趕來、踢、重踢、掉進水裡）
@@ -23,11 +23,19 @@ const Hotbar := preload("res://scripts/ui/hotbar.gd")
 const DialogBox := preload("res://scripts/ui/dialog_box.gd")
 const TutArrow := preload("res://scripts/ui/tut_arrow.gd")
 const EnemyFace := preload("res://scripts/ui/enemy_face.gd")
+const PauseMenu := preload("res://scripts/ui/pause_menu.gd")
+const UIStyle := preload("res://scripts/ui/ui_style.gd")   # 全遊戲共用的介面美術（手帳風格）
+const HeartBar := preload("res://scripts/ui/heart_bar.gd")
+const TutorialPopup := preload("res://scripts/ui/tutorial_popup.gd")
+const Coach := preload("res://scripts/ui/coach.gd")      # 當下提示（道具欄上方，做到就收）
+const ViewToggle := preload("res://scripts/battle/view_toggle.gd")
+const Registry := preload("res://scripts/registry.gd")
+const LoadingCard := preload("res://scripts/ui/loading_card.gd")   # 回地圖時先淡成黑（fade_to）
 const Progress := preload("res://scripts/progress.gd")
 const LEVEL_SELECT_SCENE := "res://scenes/level_select.tscn"
 
-# 家豪（每關都一樣）
-const BIRD_MAX_HP := 10.0
+# 家豪（每關都一樣）：3 顆心（6 點血），傷害照舊
+const BIRD_MAX_HP := 6.0
 const PECK_DAMAGE := 2.5
 const SNEAK_MULT := 1.0        # 偷襲不加傷害，只會讓敵人嚇一跳愣住
 const STARTLE_TIME := 1.1      # 被偷襲嚇一跳、愣住的時間
@@ -41,7 +49,8 @@ const FEED_EAT_TIME := 0.9
 const FEED_LINGER := 3.0       # 吃完飼料後，家豪會在原地東張西望這麼久才繼續衝
 const FEED_HEAL := 1.0         # 吃一把飼料回的血
 # 一般近戰敵人（農夫型）的預設值；每個敵人可以在 _enemy_specs() 個別改
-const ENEMY_MAX_HP := 8.0
+const ENEMY_MAX_HP := 2.0     # 小兵：家豪啄一下就倒（PECK_DAMAGE 2.5）；Boss 在 _enemy_specs() 另外給 "hp"
+const HEART_HP := 2.0         # 一顆愛心 = 幾點血（家豪 6 點血 = 3 顆心）
 const ALERT_RADIUS := 11.0     # 打鬥聲傳得到的距離：哪裡有人挨打，這個距離內的敵人會趕過來
 const DEFEAT_ORIGIN := Vector3(600.0, 0.0, 600.0)
 const SIM_DT := 1.0 / 60.0
@@ -92,6 +101,12 @@ var _path_cache_at := Vector3(INF, INF, INF)
 var _path_cache := PackedVector3Array()
 var _path_cache_item := -1
 var _acc := 0.0
+var interpolate_visuals := true  # 角色的畫面位置在兩步之間補間（慢動作、高更新率螢幕才不會一格一格跳）；關卡自己擺角色節點時可以關掉
+var _vis_prev := {}            # 每個角色上一步的畫面位置與朝向 {Fighter: [Vector3, yaw]}
+var _cone_key := {}            # 每個敵人的偵測扇形上次是照什麼畫的（沒變就不重畫）
+var _shared_fx_mats := {}             # 特效共用的材質（依顏色）
+var _fx_spheres := {}          # 特效共用的球（依半徑）
+var _slow_owner: Variant = null  # 現在是誰在用慢動作（見 begin_slow_motion）
 var _pan_acc := 0.0
 var _pan_ms := -100000
 
@@ -105,12 +120,39 @@ var _summary_label: Label
 var _hotbar: Hotbar
 var _dialog: DialogBox
 var _enemy_rows: Array = []    # 右上角敵人欄 {fighter, face, fill, chip, width}
+var _enemy_col: VBoxContainer  # 右上角整個敵人欄（關卡要整個藏起來就藏這個）
+var _crew_label: Label         # 小兵那張紙片上的「敵人 2/3」
+var _corner_keys: Control      # 右下角「H ?」（＋還沒用過的 Tab 俯看）
+var _tab_hint: Control         # 右下角的「Tab 俯看」：按過一次 Tab 就收掉（這次開遊戲都記得）
+const TAB_USED_META := "battle_tab_used"
 var tutorial_step := -1        # -1 = 沒在教學
 var _tut_t := 0.0
 var _tut_seen := false
 var _tut_arrow: TutArrow
 var _tut_panel: PanelContainer
 var _tut_label: Label
+var pause_menu: PauseMenu      # 暫停選單（Esc）。pause_menu.is_open＝現在暫停中
+var _pause_btn: Control        # 右上角的圓暫停按鈕（關卡要藏起來就藏這個）
+# 統一介面（參照冰雪大關）：道具欄左下、家豪愛心在道具欄上方、開始鈕右下、不顯示血條
+var show_start_button := true  # 關卡自己畫了開始鈕就在 _level_setup() 設成 false
+var show_corner_keys := true   # 右下角「H 操作說明｜R 重試｜M 地圖」；關卡自己有按鍵提示就設成 false
+var show_float_bars := false   # true：角色頭上照舊顯示血條
+var _hearts: HeartBar
+var _hero_card: Control
+var _start_btn: Control
+var help_popup: TutorialPopup  # 按 H 打開的速查卡（頁面來自 _tutorial_pages()）
+var _coach = null              # 當下提示（scripts/ui/coach.gd）
+# 兩種視角（按 Tab）：家豪旁邊 ↔ 俯看全場。關卡自己有俯視功能的可以在 _level_setup() 把 use_view_toggle 設成 false
+var use_view_toggle := true
+var start_beside_hero := true  # 開場把幽靈放在家豪旁邊
+var view: ViewToggle
+# 過關後直接前往同一大關的下一小關（不用回選關地圖）；最後一小關照舊停在結算。關卡不要的話在 _level_setup() 設成 false
+var auto_next := true
+const NEXT_WAIT := 3.5          # 過關後等幾秒自動出發（這段時間按空白鍵立刻出發、按 R 留下來重玩）
+var _next_t := -1.0             # -1 = 沒有要自動出發
+var _next_info := {}           # 下一小關 {id, scene, title}
+var _next_space := false
+var _next_fade: ColorRect
 # 輸了的畫面
 var defeat_room: Node3D
 var defeat_shown := false
@@ -177,6 +219,24 @@ func _check_end() -> String:
 func _tick_enemy(f: Fighter, dt: float) -> void:
 	_tick_melee(f, dt)
 
+## 家豪的自訂狀態（例如卡在砲管裡、爬梯子）：把 bird.state 設成自己取的名字，每一步引擎會先問這裡。
+## 回傳 true 代表這一步你處理完了，引擎就不跑內建的家豪 AI（也不會套用擊退）。
+func _tick_bird_custom(_dt: float) -> bool:
+	return false
+
+## 家豪吃完一把飼料的那一步呼叫（p = 那把飼料的位置）。
+## 回傳 true 代表關卡接手了（例如改成自訂狀態），引擎就不讓他進入「東張西望」。
+func _on_bird_ate(_p: Vector3) -> bool:
+	return false
+
+## 內建的姿勢擺好之後呼叫：自訂狀態的姿勢寫在這裡，直接改 bird.body 的 rotation / scale、bird.wings
+func _bird_pose_custom() -> void:
+	pass
+
+## 玩家按下滑鼠左鍵。回傳 true 代表關卡自己用掉這一下（例如發射大砲），引擎就不施放道具
+func _on_primary_click() -> bool:
+	return false
+
 ## 巨石滾動中每一步都會問一次：撞到關卡的機關就處理，回傳 true 讓巨石停下
 func _on_rock_rolling(_rock: Dictionary, _pos: Vector3, _speed: float) -> bool:
 	return false
@@ -185,6 +245,29 @@ func _on_rock_rolling(_rock: Dictionary, _pos: Vector3, _speed: float) -> bool:
 func _update_highlights(_path: PackedVector3Array, _on: bool) -> void:
 	pass
 
+## 按 H 的速查卡（格式見 scripts/ui/tutorial_popup.gd）：只有一頁，不用翻——左邊操作表，右邊每個道具一行。
+## 教學不在這裡：道具第一次選到時，道具欄上方的當下提示會示範（見 _coach_begin）。
+## 關卡可以覆寫（例如多加一行機關說明）；回傳好幾頁也可以，彈窗會照舊分頁。
+func _tutorial_pages() -> Array:
+	var ctl: Array = help_list().duplicate()
+	if use_view_toggle:
+		ctl.append(["Tab", "俯看全場"])
+	var lines: PackedStringArray = []
+	var hero := _hero_logic_text().get_slice("\n", 0).strip_edges()
+	if hero != "":
+		lines.append(hero)
+		lines.append("")
+	for i in items.size():
+		var it = items[i]
+		lines.append("%d  %s　%s" % [i + 1, it.name, Coach.first_sentence(String(it.tutorial))])
+	return [{"title": "操作", "controls": ctl, "body": "\n".join(lines)}]
+
+## 「家豪會自己行動」那一頁的說明：不放神蹟時家豪怎麼決定要去哪
+func _hero_logic_text() -> String:
+	return "不用畫路線，家豪會自己往最近的目標衝過去。
+
+其他的，玩玩看就知道了。"
+
 ## 開場教學每一步的文字（預設用每個道具的 tutorial）
 func _tutorial_texts() -> Array:
 	var out: Array = []
@@ -192,8 +275,19 @@ func _tutorial_texts() -> Array:
 		out.append("【%d %s】%s" % [i + 1, items[i].name, items[i].tutorial])
 	return out
 
+## 準備階段上方紙片寫的字：只寫這一關的「目標／輸的條件」（例如「打倒兩個伐木工。倒下的樹超過 6 棵就輸」）。
+## 「準備中」「按 Enter 開始」不用寫：右下角的開始鈕已經說了，寫了也會被 _goal_text() 拿掉。空字串＝不顯示紙片
 func _prepare_hint() -> String:
-	return "準備中：可以先放道具、換觀察位置　按 Enter 開始"
+	return ""
+
+## 上方紙片真正顯示的字：把 _prepare_hint() 裡重複開始鈕的套話（「準備中：」「按 Enter 開始」）拿掉
+func _goal_text() -> String:
+	var t := _prepare_hint().strip_edges()
+	var re := RegEx.create_from_string("^準備中[：:　 ]*(｜[　 ]*)?")
+	t = re.sub(t, "").strip_edges()
+	re = RegEx.create_from_string("[　 ]*(｜[　 ]*)?(按[　 ]*)?Enter[　 ]*開始[。！]?$")
+	t = re.sub(t, "").strip_edges()
+	return t
 
 func _win_line() -> String:
 	return "過關！這場是你偷偷扳回來的。"
@@ -221,9 +315,13 @@ func _dry_landing(dest: Vector3) -> Vector3:
 # ================================================================== 初始化
 
 func _ready() -> void:
+	UIStyle.font()   # 先把引擎預設字型換成粉圓體：各關自己建的字（沒指定字型）在網頁版才不會變方框
 	world = get_node("../World")
 	player = get_node("../Player")
 	camera = player.get_node("Head/Camera3D")
+	var hint := get_node_or_null("../HUD/Hint") as Label
+	if hint:
+		UIStyle.pill(hint, Color(0.1, 0.13, 0.2, 0.75), Color(1, 1, 1, 0.35), Color(1, 1, 1))   # 操作說明＝深色膠囊
 	crosshair = get_node_or_null("../HUD/Crosshair")
 	stage_id = String(Engine.get_meta("stage_id", ""))
 	fx_root = Node3D.new()
@@ -236,9 +334,15 @@ func _ready() -> void:
 	_level_setup()
 	_build_hud()
 	_build_defeat()
+	_build_pause()
+	_build_view_toggle()
 	reset()
-	if show_tutorial and not "--autotest" in OS.get_cmdline_user_args():
-		start_tutorial()
+	if view and start_beside_hero:
+		view.snap_to_hero()
+	# 開場不再跳出整頁教學（會暫停遊戲、一次塞十幾個按鍵）：改成道具欄上方的「當下提示」，
+	# 做到了就收掉（見 _coach_begin）；完整的操作在 H 的速查卡
+	if show_tutorial:
+		_coach_begin()
 
 func _ensure_actions() -> void:
 	var map := {"battle_start": [KEY_ENTER, KEY_KP_ENTER], "battle_reset": [KEY_R], "back_to_map": [KEY_M]}
@@ -335,20 +439,11 @@ func _build_fighters() -> void:
 		enemies.append(f)
 
 func _build_preview() -> void:
-	_preview = MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.9
-	tm.outer_radius = 1.0
-	tm.rings = 40
-	tm.ring_segments = 6
-	_preview.mesh = tm
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.no_depth_test = true
-	m.albedo_color = Color(1, 1, 1, 0.8)
-	_preview.material_override = m
-	_preview.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 地上的瞄準圈：每一幀沿著地形長出來的細線圈＋淡底色＋中心小十字，被東西擋住時淡淡透出（scripts/ui/aim_ring.gd）
+	_preview = preload("res://scripts/ui/aim_ring.gd").new()
+	_preview.set("world", world)
+	_preview.material_override = StandardMaterial3D.new()
+	(_preview.material_override as StandardMaterial3D).albedo_color = Color(1, 1, 1, 0.9)
 	_preview.visible = false
 	world.add_child(_preview)
 	var dot_mesh := SphereMesh.new()
@@ -381,6 +476,7 @@ func is_shared(i: int) -> bool:
 	return items[i].is_shared()
 
 func reset() -> void:
+	_next_t = -1.0   # 過關後按 R：留下來重玩這一關，不自動出發
 	phase = Phase.PREPARE
 	time = 0.0
 	_acc = 0.0
@@ -399,7 +495,10 @@ func reset() -> void:
 	for it in items:
 		it.reset(self)
 	_step_start.clear()
+	_vis_prev.clear()
+	_cone_key.clear()
 	_fx_timed.clear()
+	_force_end_slow_motion()
 	for f in all_fighters():
 		f.hp = f.max_hp
 		f.chip = 1.0
@@ -468,6 +567,7 @@ func _end(result: String) -> void:
 			Progress.mark_cleared(stage_id)   # 選關地圖會記得這一小關過了
 		bird.set_state("cheer")
 		bird.air = 0.0
+		_queue_next_stage()
 	else:
 		for f in enemies:
 			if f.alive():
@@ -495,7 +595,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("back_to_map"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		get_tree().change_scene_to_file(LEVEL_SELECT_SCENE)
+		LoadingCard.fade_to(get_tree(), LEVEL_SELECT_SCENE)   # 先淡成黑：地圖要蓋一下子，畫面停住會以為沒按到
 		return
 	for n in mini(items.size(), 9):
 		if event.is_action_pressed("skill_%d" % (n + 1)):
@@ -507,7 +607,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_wheel_step(-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		if event.button_index == MOUSE_BUTTON_LEFT:
+		if event.button_index == MOUSE_BUTTON_LEFT and not _on_primary_click():
 			try_cast()
 	elif event is InputEventPanGesture:
 		# Mac 觸控板兩指上下滑：累積到一定距離才換一格，避免一滑就跳好幾格
@@ -528,8 +628,14 @@ func _wheel_step(d: int) -> void:
 func select_skill(i: int) -> void:
 	selected = clampi(i, 0, maxi(items.size() - 1, 0))
 	_refresh_slots()
+	_coach_item(selected)          # 第一次選到這個道具：道具欄上方一張小卡片
 
 func _update_aim() -> void:
+	if view and view.overview:
+		# 俯看時用滑鼠指的位置瞄準（游標放出來了）
+		var ray: Array = view.mouse_ray()
+		aim_point = world.ray_ground(ray[0], ray[1], 160.0)
+		return
 	aim_point = world.ray_ground(camera.global_position, -camera.global_basis.z, 70.0)
 
 ## 在準心指到的地面施放目前選的道具
@@ -572,6 +678,7 @@ func cast(i: int, p: Vector3) -> bool:
 	log_event("神降下%s（%.1f, %.1f）" % [it.name, p.x, p.z])
 	it.cast(self, p)
 	_refresh_slots()
+	_coach_used(i)                 # 放下了：當下提示收掉
 	return true
 
 func skill_index(id: String) -> int:
@@ -642,6 +749,8 @@ func _physics_process(delta: float) -> void:
 	_apply_visuals()
 
 func _step(dt: float) -> void:
+	for f in all_fighters():
+		_vis_prev[f] = [f.pos + Vector3(0, f.air, 0), f.yaw]
 	if phase == Phase.RUNNING:
 		time += dt
 		for f in all_fighters():
@@ -662,6 +771,12 @@ func _step(dt: float) -> void:
 		_tick_fx(dt)
 
 func _process(dt: float) -> void:
+	if _tab_hint and Input.is_physical_key_pressed(KEY_TAB):
+		# Tab 由 view_toggle.gd 處理（不一定會傳到這裡），所以每幀看一下：按過一次就把提示收掉
+		Engine.set_meta(TAB_USED_META, true)
+		_tab_hint.queue_free()
+		_tab_hint = null
+	_tick_next_stage(dt)
 	_tick_tutorial(dt)
 	_tick_cooldowns(dt)
 	_update_aim()
@@ -691,15 +806,25 @@ func _process(dt: float) -> void:
 		_toast_t -= dt
 		if _toast_t <= 0.0:
 			_toast_label.text = ""
+			_toast_label.visible = false
 	if _defeat_delay > 0.0:
 		_defeat_delay -= dt
 		if _defeat_delay <= 0.0:
 			_show_defeat()
 	if phase == Phase.RUNNING:
 		_update_phase_label()
+	_interpolate_visuals()
 	_update_bars(dt)
 	for f in enemies:
 		_draw_cone(f)
+	if _crew_label:
+		var up := 0
+		var n := 0
+		for f in enemies:
+			if not f.is_boss:
+				n += 1
+				up += 1 if f.alive() else 0
+		_crew_label.text = "敵人 %d/%d" % [up, n]
 	for row in _enemy_rows:
 		var f: Fighter = row.fighter
 		var rr: float = f.ratio() if f.alive() else 0.0
@@ -709,6 +834,84 @@ func _process(dt: float) -> void:
 		if face.dead != (not f.alive()):
 			face.dead = not f.alive()
 			face.queue_redraw()
+
+## 戰局固定每 1/60 秒算一步，但畫面不一定剛好每 1/60 秒畫一張（慢動作時好幾張才算一步，
+## 高更新率螢幕則是一步畫好幾張）。這裡把角色畫在「上一步」和「這一步」之間，動作才連續。
+## 只改節點的位置和朝向，不碰戰局的資料，所以結果不受影響。
+func _interpolate_visuals() -> void:
+	if not interpolate_visuals or phase == Phase.PREPARE:
+		return
+	var a := clampf(_acc / SIM_DT, 0.0, 1.0)
+	for f in all_fighters():
+		var prev: Variant = _vis_prev.get(f)
+		if prev == null:
+			continue
+		var cur: Vector3 = f.pos + Vector3(0, f.air, 0)
+		var from: Vector3 = prev[0]
+		if from.distance_squared_to(cur) > 9.0:
+			continue   # 一步移動超過 3 公尺 = 瞬間移動，不補間
+		f.node.global_position = from.lerp(cur, a)
+		f.node.rotation.y = lerp_angle(prev[1], f.yaw, a)
+
+## 慢動作：關卡要放慢時間請用這一組，不要直接改 Engine.time_scale
+## （那是全域的，別的關卡、特寫鏡頭、共用介面同時改會互相蓋掉，忘了改回來整個遊戲就一直慢下去）。
+## who = 誰在用（通常傳 self）；已經有別人在用時回傳 false。重試、結束戰局、離開關卡時會自動恢復。
+func begin_slow_motion(scale: float, who: Variant = null) -> bool:
+	var by: Variant = who if who != null else self
+	if _slow_owner != null and not is_same(_slow_owner, by):
+		return false
+	_slow_owner = by
+	Engine.time_scale = clampf(scale, 0.05, 1.0)
+	return true
+
+## 同一個人可以在慢動作期間一直呼叫 begin_slow_motion 換倍率；用完呼叫這個恢復正常速度
+func end_slow_motion(who: Variant = null) -> void:
+	if _slow_owner == null:
+		return
+	var by: Variant = who if who != null else self
+	if not is_same(_slow_owner, by):
+		return
+	_force_end_slow_motion()
+
+func _force_end_slow_motion() -> void:
+	if _slow_owner != null:
+		_slow_owner = null
+		Engine.time_scale = 1.0
+
+func _exit_tree() -> void:
+	_force_end_slow_motion()
+
+## 特效共用的材質：不受光、半透明、同一個顏色只做一份（不要每放一次特效就 new 一份）
+func fx_material(color: Color) -> StandardMaterial3D:
+	if not _shared_fx_mats.has(color):
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = color
+		_shared_fx_mats[color] = m
+	return _shared_fx_mats[color]
+
+## 特效共用的球：同一個半徑只做一份
+func fx_sphere(radius: float) -> SphereMesh:
+	if not _fx_spheres.has(radius):
+		var sm := SphereMesh.new()
+		sm.radius = radius
+		sm.height = radius * 2.0
+		_fx_spheres[radius] = sm
+	return _fx_spheres[radius]
+
+## 一團煙／塵土／水花：n 顆半徑 r 的球圍成一圈，往上飄、變大、自己消失
+func puff(p: Vector3, color: Color, n := 6, r := 0.35, life := 0.8) -> void:
+	var m := fx_material(color)
+	var sm := fx_sphere(r)
+	for k in n:
+		var a := k * TAU / n
+		var mi := MeshInstance3D.new()
+		mi.mesh = sm
+		mi.material_override = m
+		fx_root.add_child(mi)
+		mi.global_position = p + Vector3(cos(a) * r * 1.7, 0.2, sin(a) * r * 1.7)
+		spawn_timed(mi, life, "dust")
 
 ## 會自己消失的特效（灰塵、水花、子彈軌跡）
 func spawn_timed(node: Node3D, life: float, kind := "") -> void:
@@ -899,26 +1102,12 @@ func make_slip(f: Fighter, what := "香蕉皮") -> void:
 	toast("滑倒了！", 1.2)
 
 func spawn_splash(p: Vector3) -> void:
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(0.85, 0.95, 1.0, 0.7)
 	var wy: float = world.get("water_y") if world.get("water_y") != null else p.y
-	for k in 6:
-		var a := k * TAU / 6.0
-		var mi := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.35
-		sm.height = 0.7
-		mi.mesh = sm
-		mi.material_override = m
-		fx_root.add_child(mi)
-		mi.global_position = Vector3(p.x + cos(a) * 0.6, wy + 0.2, p.z + sin(a) * 0.6)
-		spawn_timed(mi, 0.9, "dust")
+	puff(Vector3(p.x, wy, p.z), Color(0.85, 0.95, 1.0, 0.7), 6, 0.35, 0.9)
 
 func _make_cone() -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	mi.mesh = ImmediateMesh.new()
+	mi.mesh = ArrayMesh.new()
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -927,62 +1116,93 @@ func _make_cone() -> MeshInstance3D:
 	m.render_priority = 1
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visible = false
 	world.add_child(mi)
 	return mi
 
-## 把偵測區畫成貼著地面的紅色扇形
+const CONE_SEGS := 20
+const CONE_RINGS := 8
+
+## 把偵測區畫成貼著地面的紅色扇形。
+## 每個敵人每一畫面都會問一次，所以：位置、朝向、範圍都沒變就不重畫；要重畫時一次把頂點交給引擎。
 func _draw_cone(f: Fighter) -> void:
 	if f.cone == null:
 		return
-	var im := f.cone.mesh as ImmediateMesh
-	im.clear_surfaces()
 	var show := f.alive() and not f.aggro and phase != Phase.ENDED
-	f.cone.visible = show
 	if not show:
+		if f.cone.visible:
+			f.cone.visible = false
+			(f.cone.mesh as ArrayMesh).clear_surfaces()
+			_cone_key.erase(f)
 		return
-	var segs := 20
-	var rings := 8
-	var pts := []
+	# 上次畫完之後幾乎沒動（不到 4 公分、不到 1 度）就沿用，站著不動的敵人完全不用重畫
+	var last: Variant = _cone_key.get(f)
+	if f.cone.visible and last != null and f.pos.distance_squared_to(last[0]) < 0.0016 			and absf(angle_difference(f.yaw, last[1])) < 0.015 and last[2] == f.vision_range and last[3] == f.vision_half:
+		return
+	_cone_key[f] = [f.pos, f.yaw, f.vision_range, f.vision_half]
+	f.cone.visible = true
+	var segs := CONE_SEGS
+	var rings := CONE_RINGS
+	var row_n := segs + 1
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	verts.resize((rings + 1) * row_n)
+	cols.resize((rings + 1) * row_n)
+	# 扇面：一圈一圈往外，越外圈越淡
 	for r in rings + 1:
-		var row := []
 		var rad := f.vision_range * float(r) / rings
-		for k in segs + 1:
+		var col := Color(1.0, 0.1, 0.08, 0.5 - 0.03 * r)
+		for k in row_n:
 			var a := f.yaw - f.vision_half + 2.0 * f.vision_half * float(k) / segs
 			var x := f.pos.x + sin(a) * rad
 			var z := f.pos.z + cos(a) * rad
-			row.append(Vector3(x, world.height_at(x, z) + 0.15, z))
-		pts.append(row)
-	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+			var i := r * row_n + k
+			verts[i] = Vector3(x, world.height_at(x, z) + 0.15, z)
+			cols[i] = col
+	idx.resize(rings * segs * 6)
+	var w := 0
 	for r in rings:
-		var c0 := Color(1.0, 0.1, 0.08, 0.5 - 0.03 * r)
-		var c1 := Color(1.0, 0.1, 0.08, 0.5 - 0.03 * (r + 1))
 		for k in segs:
-			var a: Vector3 = pts[r][k]
-			var b: Vector3 = pts[r][k + 1]
-			var c: Vector3 = pts[r + 1][k]
-			var d: Vector3 = pts[r + 1][k + 1]
-			for v in [[a, c0], [c, c1], [d, c1], [a, c0], [d, c1], [b, c0]]:
-				im.surface_set_color(v[1])
-				im.surface_add_vertex(v[0])
-	im.surface_end()
+			var a := r * row_n + k
+			var c := a + row_n
+			idx[w] = a
+			idx[w + 1] = c
+			idx[w + 2] = c + 1
+			idx[w + 3] = a
+			idx[w + 4] = c + 1
+			idx[w + 5] = a + 1
+			w += 6
 	# 邊框：外緣弧線和兩條側邊，用細長條畫，遠看也清楚
-	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	var edge := Color(1.0, 0.2, 0.15, 0.95)
-	var border := []
+	var border := PackedVector3Array()
 	for r in rings + 1:
-		border.append(pts[r][0])
-	for k in range(1, segs + 1):
-		border.append(pts[rings][k])
+		border.append(verts[r * row_n])
+	for k in range(1, row_n):
+		border.append(verts[rings * row_n + k])
 	for r in range(rings - 1, -1, -1):
-		border.append(pts[r][segs])
+		border.append(verts[r * row_n + segs])
+	var up := Vector3(0, 0.02, 0)
 	for i in border.size() - 1:
-		var p0: Vector3 = border[i]
-		var p1: Vector3 = border[i + 1]
+		var p0 := border[i]
+		var p1 := border[i + 1]
 		var side := (p1 - p0).cross(Vector3.UP).normalized() * 0.07
-		for v in [p0 - side, p0 + side, p1 + side, p0 - side, p1 + side, p1 - side]:
-			im.surface_set_color(edge)
-			im.surface_add_vertex(v + Vector3(0, 0.02, 0))
-	im.surface_end()
+		var base := verts.size()
+		verts.append(p0 - side + up)
+		verts.append(p0 + side + up)
+		verts.append(p1 + side + up)
+		verts.append(p1 - side + up)
+		for q in 4:
+			cols.append(edge)
+		idx.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var am := f.cone.mesh as ArrayMesh
+	am.clear_surfaces()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
 # ================================================================== 家豪（每關都一樣）
 
@@ -1012,6 +1232,8 @@ func _nearest_feed(from: Vector3, within: float) -> int:
 func _tick_bird(dt: float) -> void:
 	var b := bird
 	b.t += dt
+	if _tick_bird_custom(dt):
+		return
 	if b.state != "fly":
 		_apply_knockback(b, dt)
 	var tgt := nearest_enemy(b.pos)
@@ -1043,12 +1265,15 @@ func _tick_bird(dt: float) -> void:
 		"eat":
 			if b.t >= FEED_EAT_TIME:
 				var fi := _nearest_feed(b.pos, 0.8)
+				var ate_at := b.pos
 				if fi >= 0:
+					ate_at = feeds[fi].pos
 					(feeds[fi].node as Node3D).queue_free()
 					feeds.remove_at(fi)
 					b.hp = minf(b.hp + FEED_HEAL, b.max_hp)
 					log_event("家豪吃掉一把飼料（回到 %d）" % ceili(b.hp))
-				b.set_state("linger")
+				if not _on_bird_ate(ate_at):
+					b.set_state("linger")
 		"linger":
 			# 吃飽了在原地東張西望、啄啄地，過一會兒才想起來要打敵人
 			if b.t >= FEED_LINGER:
@@ -1361,13 +1586,25 @@ func _detour(from: Vector3, to: Vector3, seg: Array) -> Vector3:
 
 ## 避開建築和樹：要走進去時沿著邊緣滑開
 func _avoid(from: Vector3, to: Vector3, pad: float) -> Vector3:
+	# 要走進障礙物（建築、樹、停下來的巨石）時：推回邊緣，再往「繞過去」的方向滑一點。
+	# 只推回邊緣的話，正面撞上去會一直卡在原地抖（推出去、又走進來）
 	var p := Vector2(to.x, to.z)
+	var f2 := Vector2(from.x, from.z)
+	var mv := p - f2
 	for o in world.obstacles:
 		var c: Vector2 = o[0]
 		var r: float = o[1] + pad
 		var d := p - c
 		if d.length() < r:
-			p = c + d.normalized() * r
+			var n := d.normalized() if d.length() > 0.001 else (f2 - c).normalized()
+			var t := Vector2(-n.y, n.x)
+			# 往比較順的那一邊繞：跟原本前進方向同側；幾乎正面撞上時固定往同一側（用相對位置決定，不會左右搖擺）
+			var side := signf(t.dot(mv))
+			if absf(t.dot(mv.normalized())) < 0.2:
+				side = 1.0 if (f2 - c).cross(mv) >= 0.0 else -1.0
+			if side == 0.0:
+				side = 1.0
+			p = c + n * r + t * side * maxf(mv.length(), 0.02)
 	return Vector3(p.x, to.y, p.y)
 
 func hits_obstacle(p: Vector2) -> bool:
@@ -1438,6 +1675,7 @@ func log_event(text: String) -> void:
 ## 畫面中間跳一行黃字
 func toast(text: String, dur: float) -> void:
 	_toast_label.text = text
+	_toast_label.visible = text != ""     # 沒字時連膠囊底一起收起來
 	_toast_t = dur
 
 ## 下方對話框（左邊是家豪的頭像，pic 是右邊額外的圖）
@@ -1528,6 +1766,7 @@ func _bird_pose() -> void:
 	for w in b.wings:
 		var sx := -1.0 if w.name == "WingL" else 1.0
 		w.rotation = Vector3(0, 0, sx * flap)
+	_bird_pose_custom()
 
 # ================================================================== HUD
 
@@ -1563,18 +1802,34 @@ func _build_hud() -> void:
 
 	# 道具欄：畫面下方一整條相連的快捷欄（方塊遊戲風格）
 	_hotbar = Hotbar.new()
+	UIStyle.apply_theme(_hotbar)
 	_hotbar.skills = items
 	_hotbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var hb := _hotbar.bar_size()
 	_hotbar.custom_minimum_size = hb
-	_hotbar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_hotbar.offset_left = -hb.x * 0.5
-	_hotbar.offset_right = hb.x * 0.5
-	_hotbar.offset_top = -hb.y - 22
-	_hotbar.offset_bottom = -22
+	# 統一介面：道具欄放左下（跟冰雪大關一樣）
+	_hotbar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_hotbar.offset_left = 28
+	_hotbar.offset_right = 28 + hb.x
+	_hotbar.offset_top = -hb.y - 30
+	_hotbar.offset_bottom = -30
 	layer.add_child(_hotbar)
+	_build_hero_card(layer, hb)
+	_build_start_button(layer)
+	# 當下提示：道具欄上方（再往上留一點給切換道具時浮出的名稱）
+	_coach = Coach.new()
+	_coach.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_coach.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_coach.offset_left = 28
+	_coach.offset_bottom = -hb.y - 30 - 56
+	# 什麼時候要藏：結束後、關卡自己的教學在跑（tut_on）、速查卡開著（遊戲暫停中，所以由提示自己每幀問）
+	_coach.wanted = func() -> bool:
+		var own_tut: bool = has_method("tut_on") and bool(call("tut_on"))
+		return phase != Phase.ENDED and not own_tut and not (help_popup and help_popup.is_open())
+	layer.add_child(_coach)
 	# 對話框：放在快捷欄上方
 	_dialog = DialogBox.new()
+	UIStyle.apply_theme(_dialog)
 	_dialog.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dialog.visible = false
 	_dialog.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -1590,76 +1845,65 @@ func _build_hud() -> void:
 	_tut_arrow.visible = false
 	layer.add_child(_tut_arrow)
 	_tut_panel = PanelContainer.new()
-	var tsb := StyleBoxFlat.new()
-	tsb.bg_color = Color(0.06, 0.06, 0.06, 0.78)
-	tsb.border_color = Color(1, 1, 1, 0.9)
-	tsb.set_border_width_all(3)
-	tsb.set_content_margin_all(14)
-	_tut_panel.add_theme_stylebox_override("panel", tsb)
+	UIStyle.sticky(_tut_panel, 0.0)       # 教學框＝便利貼
 	_tut_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tut_panel.visible = false
 	_tut_label = Label.new()
-	var tls := LabelSettings.new()
-	tls.font_size = 22
+	var tls := UIStyle.ls(22, UIStyle.INK)
 	tls.line_spacing = 4
 	_tut_label.label_settings = tls
 	_tut_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_tut_panel.add_child(_tut_label)
 	layer.add_child(_tut_panel)
 
-	var top := LabelSettings.new()
-	top.font_size = 26
-	top.outline_size = 8
-	top.outline_color = Color(0, 0, 0, 0.6)
-	# 右上角敵人欄：一列一個敵人（頭像方格 + 右側血條），Boss 排最上面
+	var top := UIStyle.ls(22, UIStyle.INK)
+	# 右上角敵人欄：一排頭像（老闆大一號排最前面，拿槍的頭像角落有一把小槍），被打倒就變灰打紅叉。
+	# 不寫「敵人 3/3」：頭像本身就是數量。名字只在滑鼠停在頭像上時出現（tooltip）
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 8)
+	col.add_theme_constant_override("separation", 10)
 	col.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	col.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	col.offset_right = -20
 	col.offset_top = 16
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(col)
+	_enemy_col = col
+	var holder: HBoxContainer = null
 	var order: Array = enemies.filter(func(f): return f.is_boss) + enemies.filter(func(f): return not f.is_boss)
-	var ns := LabelSettings.new()
-	ns.font_size = 17
-	ns.outline_size = 6
-	ns.outline_color = Color(0, 0, 0, 0.6)
 	for f in order:
-		var erow := HBoxContainer.new()
-		erow.add_theme_constant_override("separation", 10)
-		erow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		col.add_child(erow)
+		if holder == null:
+			var card := PanelContainer.new()
+			UIStyle.slip(card, Vector2(10, 8))
+			card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.size_flags_horizontal = Control.SIZE_SHRINK_END
+			col.add_child(card)
+			holder = HBoxContainer.new()
+			holder.add_theme_constant_override("separation", 8)
+			holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.add_child(holder)
+		# 每個頭像各自包一層（關卡要藏某一個敵人時，藏它的外層就好）
+		var slot := VBoxContainer.new()
+		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot.alignment = BoxContainer.ALIGNMENT_CENTER
+		holder.add_child(slot)
 		var face := EnemyFace.new()
 		face.boss = f.face == "boss"
+		face.armed = f.gun != null
 		face.portrait = f.portrait
-		face.custom_minimum_size = Vector2(64, 64) if f.is_boss else Vector2(52, 52)
-		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		erow.add_child(face)
-		var info := VBoxContainer.new()
-		info.alignment = BoxContainer.ALIGNMENT_CENTER
-		info.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		erow.add_child(info)
-		var nm := Label.new()
-		nm.text = f.hud_name if f.hud_name != "" else f.name
-		nm.label_settings = ns
-		info.add_child(nm)
+		face.custom_minimum_size = Vector2(52, 52) if f.is_boss else Vector2(40, 40)
+		face.mouse_filter = Control.MOUSE_FILTER_PASS
+		face.tooltip_text = f.hud_name if f.hud_name != "" else f.name
+		slot.add_child(face)
+		# 血條節點保留但不顯示（關卡程式還會讀 fill／chip）
 		var bar := Control.new()
-		bar.custom_minimum_size = Vector2(170 if f.is_boss else 140, 14)
+		bar.custom_minimum_size = Vector2(140, 14)
 		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		info.add_child(bar)
-		var bg := ColorRect.new()
-		bg.color = Color(0.08, 0.06, 0.06, 0.8)
-		bg.size = bar.custom_minimum_size
-		bar.add_child(bg)
+		bar.visible = false
+		slot.add_child(bar)
 		var chip := ColorRect.new()
-		chip.color = Color(1.0, 0.92, 0.8, 0.9)
-		chip.position = Vector2(2, 2)
 		chip.size = bar.custom_minimum_size - Vector2(4, 4)
 		bar.add_child(chip)
 		var fill := ColorRect.new()
-		fill.color = Color(0.86, 0.13, 0.12)
-		fill.position = Vector2(2, 2)
 		fill.size = bar.custom_minimum_size - Vector2(4, 4)
 		bar.add_child(fill)
 		_enemy_rows.append({"fighter": f, "face": face, "fill": fill, "chip": chip, "width": bar.custom_minimum_size.x - 4.0})
@@ -1667,39 +1911,279 @@ func _build_hud() -> void:
 	_phase_label.label_settings = top
 	_phase_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_phase_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_phase_label.offset_top = 56
+	_phase_label.offset_top = 18
 	_phase_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	UIStyle.slip(_phase_label, Vector2(18, 8))   # 上方的階段＝米色小紙片（跟要塞一樣）
 	layer.add_child(_phase_label)
+	# 右下角：只留「H ?」（操作說明）；Tab 俯看只教到用過一次為止。
+	# R 重試、M 地圖不掛在畫面上：會中斷這一局，放在 Esc 選單裡（按 R／M 照樣有效）
+	var corner := PanelContainer.new()
+	corner.add_theme_stylebox_override("panel", StyleBoxEmpty.new())   # 不墊紙片：鍵帽本身就是框，外面再包一層是框中框
+	corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	corner.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	corner.offset_right = -20
+	corner.offset_bottom = -22
+	corner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	corner.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	layer.add_child(corner)
+	var crow := HBoxContainer.new()
+	crow.add_theme_constant_override("separation", 14)
+	crow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	corner.add_child(crow)
+	crow.add_child(UIStyle.key_hint("H", "?", 13))
+	if use_view_toggle and not Engine.has_meta(TAB_USED_META):
+		_tab_hint = UIStyle.key_hint("Tab", "俯看", 13)
+		crow.add_child(_tab_hint)
+	UIStyle.outline_hint_labels(crow)
+	_corner_keys = corner
+	corner.visible = show_corner_keys
+	# 最上面那一整行操作文字收起來（跟要塞一樣；內容還是留著給 H 的操作表讀）
+	var hint := get_node_or_null("../HUD/Hint") as Label
+	if hint:
+		hint.visible = false
 
-	var ts := LabelSettings.new()
-	ts.font_size = 30
-	ts.font_color = Color(1, 0.92, 0.55)
-	ts.outline_size = 10
-	ts.outline_color = Color(0, 0, 0, 0.65)
+	var ts := UIStyle.ls(30)
 	_toast_label = Label.new()
 	_toast_label.label_settings = ts
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_toast_label.offset_top = -140
 	_toast_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	UIStyle.pill(_toast_label)            # 字卡＝米白膠囊
 	layer.add_child(_toast_label)
 
 	_summary_panel = PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.08, 0.1, 0.12, 0.78)
-	sb.set_corner_radius_all(14)
-	sb.set_content_margin_all(22)
-	_summary_panel.add_theme_stylebox_override("panel", sb)
+	UIStyle.paper(_summary_panel, 0.01)   # 結算＝筆記紙
 	_summary_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_summary_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_summary_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	var ss := LabelSettings.new()
-	ss.font_size = 22
+	var ss := UIStyle.ls(22, UIStyle.INK)
 	ss.line_spacing = 6
 	_summary_label = Label.new()
 	_summary_label.label_settings = ss
 	_summary_panel.add_child(_summary_label)
 	layer.add_child(_summary_panel)
+	_build_help_popup()
+
+## 家豪的愛心：道具欄上方一張小紙片（頭像＋名字＋愛心）
+func _build_hero_card(layer: CanvasLayer, hb: Vector2) -> void:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", StyleBoxEmpty.new())   # 不加紙片底：頭像和愛心自己就看得懂
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 放在道具欄右邊同一排（道具欄上方留給切換道具時浮出的名稱和說明，不會疊在一起）
+	card.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	card.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	card.offset_left = 28 + hb.x + 18
+	card.offset_bottom = -30 - (hb.y - 56.0) * 0.5
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(row)
+	var face := TextureRect.new()
+	face.texture = _load_tex("res://assets/ui/jiahao_portrait.png")
+	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	face.custom_minimum_size = Vector2(40, 40)
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(face)
+	_hearts = HeartBar.new()
+	_hearts.max_hp = bird.max_hp if bird else BIRD_MAX_HP
+	_hearts.per_heart = HEART_HP
+	_hearts.hp = _hearts.max_hp
+	_hearts.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hearts.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_hearts)
+	layer.add_child(card)
+	_hero_card = card
+
+## 右下角「開始 ▶ [Enter]」（準備階段才顯示；點它也能開打）
+func _build_start_button(layer: CanvasLayer) -> void:
+	var p := PanelContainer.new()
+	var sb := UIStyle._box(UIStyle.GO, UIStyle.GO_EDGE, 22, 3)
+	sb.content_margin_left = 20
+	sb.content_margin_right = 14
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 8
+	p.add_theme_stylebox_override("panel", sb)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(h)
+	var t := Label.new()
+	t.text = "開始 ▶"
+	t.label_settings = UIStyle.ls(30, Color(1, 1, 1))
+	h.add_child(t)
+	h.add_child(UIStyle.keycap("Enter", 18))
+	p.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	p.offset_right = -36
+	p.offset_bottom = -76   # 在右下角按鍵小紙片的上面
+	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	p.gui_input.connect(func(ev):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and phase == Phase.PREPARE:
+			start())
+	layer.add_child(p)
+	_start_btn = p
+
+# ================================================================== 過關後前往下一小關
+
+## 同一個大關的下一小關（沒有就回傳空的）
+func _find_next_stage() -> Dictionary:
+	if stage_id == "" or not stage_id.contains("/"):
+		return {}
+	var cid := stage_id.get_slice("/", 0)
+	var n := int(stage_id.get_slice("/", 1))
+	for ch in Registry.chapters():
+		if ch.id != cid:
+			continue
+		for st in ch.stages:
+			if int(st.n) == n + 1 and String(st.scene) != "":
+				return st
+	return {}
+
+func _queue_next_stage() -> void:
+	if not auto_next or (_automated_run() and not "--nexttest" in OS.get_cmdline_user_args()):
+		return
+	_next_info = _find_next_stage()
+	if _next_info.is_empty():
+		return
+	_next_t = NEXT_WAIT
+	_next_space = true   # 剛過關時空白鍵可能還按著，要先放開一次才算
+	_show_next_countdown()
+
+## 上方的階段膠囊改成倒數：「勝利！3 秒後前往…」
+func _show_next_countdown() -> void:
+	if _phase_label == null:
+		return
+	_phase_label.text = "勝利！%d 秒後前往「%s」　空白鍵立刻出發｜R 留下來重玩" % [maxi(ceili(_next_t - 0.5), 0), _next_info.title]
+	_phase_label.visible = true
+
+func _tick_next_stage(dt: float) -> void:
+	if _next_t < 0.0:
+		return
+	if pause_menu and pause_menu.is_open:
+		return
+	var space := Input.is_physical_key_pressed(KEY_SPACE)
+	if space and not _next_space:
+		_next_t = minf(_next_t, 0.5)   # 空白鍵：直接開始轉場
+	_next_space = space
+	_next_t -= dt
+	_show_next_countdown()
+	if _next_t <= 0.5:
+		if _next_fade == null:
+			var layer := CanvasLayer.new()
+			layer.layer = 30
+			add_child(layer)
+			_next_fade = ColorRect.new()
+			_next_fade.color = Color(0, 0, 0, 0)
+			_next_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+			_next_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			layer.add_child(_next_fade)
+		_next_fade.color.a = clampf(1.0 - _next_t / 0.5, 0.0, 1.0)
+	if _next_t <= 0.0:
+		_next_t = -1.0
+		Engine.set_meta("next_scene", _next_info.scene)
+		Engine.set_meta("stage_id", _next_info.id)
+		get_tree().paused = false
+		get_tree().change_scene_to_file("res://scenes/loading.tscn")
+
+## 兩種視角切換（Tab）
+func _build_view_toggle() -> void:
+	if not use_view_toggle:
+		return
+	view = ViewToggle.new()
+	view.name = "ViewToggle"
+	view.setup(player, camera, func() -> Vector3: return bird.pos if bird else player.global_position, _view_area)
+	view.on_click = func() -> void: try_cast()
+	view.blocked = _view_blocked
+	view.changed.connect(func(on: bool) -> void:
+		if crosshair:
+			crosshair.visible = not on)
+	add_child(view)
+
+## 關卡的過場正在借鏡頭時回傳 true（Tab 先不作用）；有自己過場的關卡覆寫
+func _view_blocked() -> bool:
+	return phase == Phase.ENDED and defeat_shown
+
+## 俯看時要裝進畫面的場地範圍（x, z）。預設用場地的遊玩範圍；關卡可以覆寫
+func _view_area() -> Rect2:
+	var a = world.get("play_min")
+	var b = world.get("play_max")
+	if a is Vector2 and b is Vector2:
+		return Rect2(a, b - a)
+	var c = world.get("camera_look")
+	var cc: Vector3 = c if c is Vector3 else Vector3.ZERO
+	return Rect2(cc.x - 15.0, cc.z - 15.0, 30.0, 30.0)
+
+func _automated_run() -> bool:
+	if "--autotest" in OS.get_cmdline_user_args():
+		return true
+	var args := OS.get_cmdline_args()
+	return "-s" in args or "--script" in args or DisplayServer.get_name() == "headless"
+
+## 每個大關第一次進來時打開一次教學彈窗（這次開遊戲期間記住）。
+## 共用的開場已經不呼叫它了（改成 _coach_begin 的當下提示）；留著給想要整頁教學的關卡自己叫
+func _auto_help() -> void:
+	var key := "help_seen_" + _chapter_key()
+	if Engine.has_meta(key) or help_popup == null:
+		return
+	Engine.set_meta(key, true)
+	help_popup.open(0)
+
+# ================================================================== 當下提示（scripts/ui/coach.gd）
+# 每個大關這次開遊戲只教一次（記在 Engine 的 meta）：
+#   還沒放過任何道具 → 道具欄上方「1~n 選道具・左鍵 放下」
+#   第一次選到某個道具 → 一張小卡片（示範動畫＋名字＋一句說明）
+#   放下道具 → 收掉（那個道具也算學會了）
+
+func _chapter_key() -> String:
+	return stage_id.get_slice("/", 0) if stage_id != "" else String(get_parent().scene_file_path)
+
+func _coach_begin() -> void:
+	if _coach == null or items.is_empty():
+		return
+	if not Engine.has_meta("coach_cast_" + _chapter_key()):
+		_coach.show_start(items.size())
+		_coach_item(selected)
+
+func _coach_item(i: int) -> void:
+	if _coach == null or i < 0 or i >= items.size():
+		return
+	if Engine.has_meta("coach_item_%s_%s" % [_chapter_key(), items[i].id]):
+		return
+	_coach.show_item(items[i], help_popup.clip_dir if help_popup else "")
+
+func _coach_used(i: int) -> void:
+	if _coach == null:
+		return
+	Engine.set_meta("coach_cast_" + _chapter_key(), true)
+	if i >= 0 and i < items.size():
+		Engine.set_meta("coach_item_%s_%s" % [_chapter_key(), items[i].id], true)
+	_coach.clear()
+
+## 按 H 的教學彈窗
+func _build_help_popup() -> void:
+	help_popup = TutorialPopup.new()
+	help_popup.name = "HelpPopup"
+	add_child(help_popup)
+	# 示範動畫（tools/record_tutorial.gd 錄的）放在 res://levels/<大關>/assets/tutorial/<道具 id>.jpg；沒有就顯示道具圖示
+	var sp := String(get_parent().scene_file_path)
+	if sp.begins_with("res://levels/"):
+		help_popup.clip_dir = "res://levels/%s/assets/tutorial" % sp.get_slice("/", 3)
+	help_popup.set_pages(_tutorial_pages())
+	help_popup.hotkey_h = not "--autotest" in OS.get_cmdline_user_args()
+	help_popup.can_open = func() -> bool: return not (pause_menu and pause_menu.is_open) and not defeat_shown
+	help_popup.closed.connect(_on_help_closed)
+
+## 教學彈窗關掉：彈窗打開時放開了游標，這裡鎖回去、繼續轉視角。
+## 沒鎖回去的話游標一直露在外面，點畫面放不出道具、移動滑鼠去點東西時視角還會跟著跑。
+## 俯看全場（或鏡頭正在飛）時游標本來就該放開，關卡自己把視角關掉（looking = false）的也不動。
+func _on_help_closed() -> void:
+	if view and (view.overview or view.busy):
+		return
+	if player and player.get("looking") == true and player.has_method("_set_looking"):
+		player.call("_set_looking", true)
 
 func _refresh_slots() -> void:
 	if _hotbar == null:
@@ -1712,9 +2196,14 @@ func _refresh_slots() -> void:
 	_hotbar.queue_redraw()
 
 func _update_bars(dt: float) -> void:
+	if _hearts and bird:
+		_hearts.max_hp = bird.max_hp
+		_hearts.hp = maxf(bird.hp, 0.0)
+	if _start_btn:
+		_start_btn.visible = show_start_button and phase == Phase.PREPARE and not defeat_shown
 	for f in all_fighters():
 		var head: Vector3 = f.pos + Vector3(0, f.air + f.bar_y, 0)
-		var show: bool = not camera.is_position_behind(head) and (f.alive() or phase == Phase.ENDED)
+		var show: bool = show_float_bars and not camera.is_position_behind(head) and (f.alive() or phase == Phase.ENDED)
 		f.bar.visible = show
 		if not show:
 			continue
@@ -1727,11 +2216,12 @@ func _update_bars(dt: float) -> void:
 func _update_phase_label() -> void:
 	match phase:
 		Phase.PREPARE:
-			_phase_label.text = _prepare_hint()
+			_phase_label.text = _goal_text()
 		Phase.RUNNING:
-			_phase_label.text = "戰鬥中  %.1f 秒　｜　R 重試" % time
+			_phase_label.text = ""      # 開打後不掛字：秒數沒有用，R 重試在 Esc 選單裡
 		Phase.ENDED:
-			_phase_label.text = ("勝利！" if outcome == "win" else "落敗…") + "　按 R 重試"
+			_phase_label.text = ""      # 結果交給結算／輸了的畫面，上面不再重複
+	_phase_label.visible = _phase_label.text != ""
 
 func _show_summary() -> void:
 	var lines: PackedStringArray = []
@@ -1744,9 +2234,81 @@ func _show_summary() -> void:
 	for a in attempts.slice(maxi(attempts.size() - 5, 0)):
 		lines.append("  #%d　%s（%.1f 秒）" % [a.num, "勝" if a.outcome == "win" else "敗，剩 %d 個敵人" % a.left, a.time])
 	lines.append("")
-	lines.append("按 R 回到起點重試（觀察位置會保留）　｜　按 M 回到地圖")
+	lines.append("R 重試　M 地圖")
 	_summary_label.text = "\n".join(lines)
 	_summary_panel.visible = true
+
+# ================================================================== 暫停選單（Esc）
+
+## 暫停的做法：選單打開時把整個小關場景（這個節點的上一層）的 process_mode 設成停用，
+## 所以這裡和各關覆寫的 _process／_physics_process／_unhandled_input 都不會被呼叫——
+## 模擬一步都不會跑、不能施放道具、鏡頭不會動；關掉後從同一步接著算，結果和沒暫停一樣。
+## 自動驗收（--autotest）時不接 Esc：tools/autotest.gd 還在檢查舊的「Esc 放開游標、點一下回來」。
+## 右上角放一顆圓的暫停按鈕（網頁版全螢幕時 Esc 會被瀏覽器拿去離開全螢幕，要有別的路可以暫停），
+## 敵人欄往左讓出位置。
+func _build_pause() -> void:
+	pause_menu = PauseMenu.new()
+	pause_menu.name = "PauseMenu"
+	pause_menu.stage_root = get_parent()
+	pause_menu.player = player
+	pause_menu.help_rows = help_list
+	pause_menu.hotkey = not "--autotest" in OS.get_cmdline_user_args()
+	pause_menu.picked.connect(_on_pause_picked)
+	add_child(pause_menu)
+	if pause_menu.hotkey and _hud_layer:
+		var btn := pause_menu.make_button()
+		btn.name = "PauseButton"
+		btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		btn.offset_right = -14
+		btn.offset_left = -14 - btn.size.x
+		btn.offset_top = 10
+		btn.offset_bottom = 10 + btn.size.y
+		_hud_layer.add_child(btn)
+		_pause_btn = btn
+		if _enemy_col:
+			_enemy_col.offset_right = -14 - btn.size.x - 10
+
+## 暫停選單「操作說明」要列的東西：一列一組 [按鍵, 做什麼]。
+## 讀場景裡 HUD/Hint 那一行字（「WASD 飄移｜空白 上升｜…」，各關改過 Hint.text 也讀得到）；
+## Esc 一律是開暫停選單，所以不管那行字怎麼寫，這裡都會有一列「Esc 選單」（網頁版寫 P：Esc 會被瀏覽器拿去離開全螢幕）
+func help_list() -> Array:
+	var hint := get_node_or_null("../HUD/Hint") as Label
+	var src: String = hint.text if hint else ""
+	var rows: Array = []
+	var has_esc := false
+	var pk := PauseMenu.pause_key()
+	for seg in src.split("｜" if src.contains("｜") else "　", false):
+		var t := seg.strip_edges()
+		if t == "":
+			continue
+		var hold := t.begins_with("按住 ")
+		if hold:
+			t = t.substr(3)
+		var cut := t.find(" ")
+		var row: Array = ["", t] if cut < 0 else [t.substr(0, cut), ("按住" if hold else "") + t.substr(cut + 1).strip_edges()]
+		if String(row[0]) == "Esc":
+			row[0] = pk
+			row[1] = "選單"
+			has_esc = true
+		rows.append(row)
+	if not has_esc:
+		rows.append([pk, "選單"])
+	return rows
+
+## 選單裡選了「重來」「回地圖」：和直接按 R／M 走同一條路（各關覆寫的 _unhandled_input 也會經過）
+func _on_pause_picked(id: String) -> void:
+	var action := ""
+	match id:
+		"restart":
+			action = "battle_reset"
+		"map":
+			action = "back_to_map"
+	if action == "":
+		return
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	_unhandled_input(ev)
 
 # ================================================================== 輸了的畫面
 
@@ -1773,15 +2335,12 @@ func _build_defeat() -> void:
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 6)
 	band.add_child(box)
-	var big := LabelSettings.new()
-	big.font_size = 34
+	var big := UIStyle.ls(34, Color(1, 0.96, 0.86))
 	_defeat_label = Label.new()
 	_defeat_label.label_settings = big
 	_defeat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_defeat_label)
-	var small := LabelSettings.new()
-	small.font_size = 19
-	small.font_color = Color(1, 1, 1, 0.75)
+	var small := UIStyle.ls(19, Color(1, 0.96, 0.86, 0.85))
 	_defeat_detail = Label.new()
 	_defeat_detail.label_settings = small
 	_defeat_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

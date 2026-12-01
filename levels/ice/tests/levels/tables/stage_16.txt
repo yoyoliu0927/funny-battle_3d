@@ -1,0 +1,256 @@
+== 不放／阿火線單片（看守衛甲）
+  [重跑一致]
+   none                               ~ none                               x1   lose(守衛甲抓)
+   F(-6.50,1.20)                      ~ F(-1.25,1.20)                      x22  lose(守衛乙抓) 洞:守衛甲,阿火
+== 不放飼料、三片各解一人：阿火 (-4,1.2)＋阿水 (2.63,-7.65)＋阿土線（看守衛乙抓不抓得到）
+  [重跑一致]
+   F(-4.00,1.20)+B(2.63,-7.65)+A(-11.75,-6.50) ~ F(-4.00,1.20)+B(2.63,-7.65)+A(-3.50,-6.50) x34  lose(守衛乙抓) 洞:守衛甲,阿火,阿土
+   F(-4.00,1.20)+B(2.63,-7.65)+A(-3.25,-6.50) ~ F(-4.00,1.20)+B(2.63,-7.65)+A(-1.00,-6.50) x10  lose(守衛乙抓) 洞:守衛甲,阿火
+== 保底：飼料 (-2.7,-2.3)＋阿土 (-9,-6.5)＋阿水 (2.63,-7.65)＋阿火線
+  [重跑一致]
+   E(-2.70,-2.30)+A(-9.00,-6.50)+B(2.63,-7.65)+F(-6.50,1.20) ~ E(-2.70,-2.30)+A(-9.00,-6.50)+B(2.63,-7.65)+F(-1.25,1.20) x22  win[] 洞:守衛甲,阿火,阿土,守衛乙
+== 保底：飼料＋阿火 (-4,1.2)＋阿水 (2.63,-7.65)＋阿土線
+  [重跑一致]
+   E(-2.70,-2.30)+F(-4.00,1.20)+B(2.63,-7.65)+A(-11.75,-6.50) ~ E(-2.70,-2.30)+F(-4.00,1.20)+B(2.63,-7.65)+A(-3.00,-6.50) x36  win[] 洞:守衛甲,阿火,阿土,守衛乙
+   E(-2.70,-2.30)+F(-4.00,1.20)+B(2.63,-7.65)+A(-2.75,-6.50) ~ E(-2.70,-2.30)+F(-4.00,1.20)+B(2.63,-7.65)+A(-1.00,-6.50) x8   win[] 洞:守衛甲,阿火,守衛乙,阿土
+== 保底：飼料＋阿火 (-4,1.2)＋阿土 (-9,-6.5)＋阿水線
+  [重跑一致]
+   E(-2.70,-2.30)+F(-4.00,1.20)+A(-9.00,-6.50)+B(7.20,-13.60) ~ E(-2.70,-2.30)+F(-4.00,1.20)+A(-9.00,-6.50)+B(4.00,-9.44) x22  lose(阿水抓) 洞:守衛甲,阿火,阿土,守衛乙
+   E(-2.70,-2.30)+F(-4.00,1.20)+A(-9.00,-6.50)+B(3.85,-9.24) ~ E(-2.70,-2.30)+F(-4.00,1.20)+A(-9.00,-6.50)+B(0.66,-5.07) x22  win[] 洞:守衛甲,阿火,阿土,守衛乙
+== 進階（全員泡湯）：飼料＋阿火 (-4,1.2)＋阿土線（兩片）
+  [重跑一致]
+   E(-2.70,-2.30)+F(-4.00,1.20)+A(-11.75,-6.50) ~ E(-2.70,-2.30)+F(-4.00,1.20)+A(-7.00,-6.50) x20  lose(阿水抓) 洞:守衛甲,阿火,阿土,守衛乙
+   E(-2.70,-2.30)+F(-4.00,1.20)+A(-6.75,-6.50) ~ E(-2.70,-2.30)+F(-4.00,1.20)+A(-6.50,-6.50) x2   win[all_sunk] 洞:守衛甲,阿火,阿土,阿水,守衛乙
+   E(-2.70,-2.30)+F(-4.00,1.20)+A(-6.25,-6.50) ~ E(-2.70,-2.30)+F(-4.00,1.20)+A(-3.00,-6.50) x14  win[all_sunk] 洞:守衛甲,阿火,阿水,阿土,守衛乙
+   E(-2.70,-2.30)+F(-4.00,1.20)+A(-2.75,-6.50) ~ E(-2.70,-2.30)+F(-4.00,1.20)+A(-2.75,-6.50) x1   win[all_sunk] 洞:守衛甲,阿火,阿水,守衛乙,阿土
+   E(-2.70,-2.30)+F(-4.00,1.20)+A(-2.50,-6.50) ~ E(-2.70,-2.30)+F(-4.00,1.20)+A(-2.00,-6.50) x3   win[all_sunk] 洞:守衛甲,阿火,守衛乙,阿水,阿土
+   E(-2.70,-2.30)+F(-4.00,1.20)+A(-1.75,-6.50) ~ E(-2.70,-2.30)+F(-4.00,1.20)+A(-1.00,-6.50) x4   lose(阿水抓) 洞:守衛甲,阿火,守衛乙,阿土
+== 進階（飼料沒拆封）：阿火 (-4,1.2)＋守衛乙箭頭 (-0.75,-3.94)＋阿土線
+  [重跑一致]
+   F(-4.00,1.20)+G(-0.75,-3.94)+A(-11.75,-6.50) ~ F(-4.00,1.20)+G(-0.75,-3.94)+A(-7.00,-6.50) x20  lose(阿水抓) 洞:守衛甲,阿火,阿土
+   F(-4.00,1.20)+G(-0.75,-3.94)+A(-6.75,-6.50) ~ F(-4.00,1.20)+G(-0.75,-3.94)+A(-6.50,-6.50) x2   win[no_feed] 洞:守衛甲,阿火,阿土,阿水
+   F(-4.00,1.20)+G(-0.75,-3.94)+A(-6.25,-6.50) ~ F(-4.00,1.20)+G(-0.75,-3.94)+A(-2.00,-6.50) x18  win[no_feed] 洞:守衛甲,阿火,阿水,阿土
+   F(-4.00,1.20)+G(-0.75,-3.94)+A(-1.75,-6.50) ~ F(-4.00,1.20)+G(-0.75,-3.94)+A(-1.00,-6.50) x4   lose(阿水抓) 洞:守衛甲,阿火
+== 守衛乙箭頭掃線：阿火 (-4,1.2)＋阿土 (-4,-6.5)＋箭頭上每 0.25
+  [重跑一致]
+   F(-4.00,1.20)+A(-4.00,-6.50)+G(-1.36,-4.80) ~ F(-4.00,1.20)+A(-4.00,-6.50)+G(-0.78,-3.98) x5   win[no_feed] 洞:守衛甲,阿火,阿水,阿土
+   F(-4.00,1.20)+A(-4.00,-6.50)+G(-0.63,-3.78) ~ F(-4.00,1.20)+A(-4.00,-6.50)+G(-0.06,-2.96) x5   lose(守衛乙抓) 洞:守衛甲,阿火,阿水,阿土
+== 不放飼料、不對時機：阿火＋阿土 (-9)＋阿水線
+  [重跑一致]
+   F(-4.00,1.20)+A(-9.00,-6.50)+B(7.20,-13.60) ~ F(-4.00,1.20)+A(-9.00,-6.50)+B(0.81,-5.27) x43  lose(守衛乙抓) 洞:守衛甲,阿火,阿土
+   F(-4.00,1.20)+A(-9.00,-6.50)+B(0.66,-5.07) ~ F(-4.00,1.20)+A(-9.00,-6.50)+B(0.66,-5.07) x1   win[no_feed] 洞:守衛甲,阿火,阿土,守衛乙
+== 保底三片＋飼料格點
+  [重跑一致]
+        x: -5.0 -4.0 -3.0 -2.0 -1.0  0.0  1.0  2.0  3.0  4.0  5.0
+   z= -9.0 AABBBBBBBCCCDDDDDDDAA
+   z= -8.5 AABBBBBBBCCCDDDDDDDAA
+   z= -8.0 AABBBBBBBCCCDDDDDDAAA
+   z= -7.5 AABBBBBBBCCCDDDDDDAAA
+   z= -7.0 AABBBBBBBCCCDDDDDDDAA
+   z= -6.5 AABBBBBBBCCCDDDDDDDAA
+   z= -6.0 AABBBBBBBCCCDDDDDDDAA
+   z= -5.5 AABBBBBBBCCCDDDDDDDAA
+   z= -5.0 AABBBBBBBCCCDDDDDDDAA
+   z= -4.5 AABBBBBBBCCCDDDDDDDAA
+   z= -4.0 AABBBBBBBCCCDDDDDDDAA
+   z= -3.5 AABBBBBBBCCCCDDDDDDAA
+   z= -3.0 AABBBBBBBCCCCDDDDDDAA
+   z= -2.5 AABBBBBBBBCCCDDDDDDAA
+   z= -2.0 AABBBBBBBCCCCDDDDDDAA
+   z= -1.5 AABBBBBBBCCCCDDDDDDAA
+   z= -1.0 AABBBBBBBCCCCDDDDDDAA
+   z= -0.5 AABBBBBBBCCCCDDDDDDAA
+   z=  0.0 AABBBBBBBCCCCCDDDDDAA
+   z=  0.5 AABBBBBBBCCCCCDDDDDAA
+   z=  1.0 AABBBBBBBCCCCCDDDDDAA
+   z=  1.5 AABBBBBBBCCCCCDDDDDAA
+   z=  2.0 AABBBBBBBCCCCCCDDDDAA
+   z=  2.5 AABBBBBBBCCCCCCDDDDAA
+   z=  3.0 AABBBBBBBCCCCCCDDDDAA
+   z=  3.5 AABBBBBBBCCCCCCCDDDAA
+   z=  4.0 AABBBBBBBCCCCCCDDDDAA
+   z=  4.5 AABBBBBBCCCCCCCCDDDAA
+   z=  5.0 AABBBBBBCCCCCCCCDDDAA
+   z=  5.5 AABBBBBBCCCCCCCCDDDAA
+   z=  6.0 AACCCCCCCCCCCCCCCCCAA
+   A = lose(守衛乙抓) 洞:守衛甲,阿火,阿土 放不了
+   B = win[] 洞:守衛甲,阿火,阿土,守衛乙
+   C = lose(守衛乙抓) 洞:守衛甲,阿火,阿土
+   D = win[] 洞:守衛甲,阿火,阿土
+== 阿火＋阿土對時機 (-4,-6.5)＋飼料格點
+  [重跑一致]
+        x: -5.0 -4.0 -3.0 -2.0 -1.0  0.0  1.0  2.0  3.0  4.0  5.0
+   z= -9.0 AABBBBBBBCCCDDDDDDDAA
+   z= -8.5 AABBBBBBBCCCDDDDDDDAA
+   z= -8.0 AABBBBBBBCCCDDDDDDAAA
+   z= -7.5 AABBBBBBBCCCDDDDDDAAA
+   z= -7.0 AABBBBBBBCCCDDDDDDDAA
+   z= -6.5 AABBBBBBBCCCDDDDDDDAA
+   z= -6.0 AABBBBBBBCCCDDDDDDDAA
+   z= -5.5 AABBBBBBBCCCDDDDDDDAA
+   z= -5.0 AABBBBBBBCCCDDDDDDDAA
+   z= -4.5 AABBBBBBBCCCDDDDDDDAA
+   z= -4.0 AABBBBBBBCCCDDDDDDDAA
+   z= -3.5 AABBBBBBBCCCCDDDDDDAA
+   z= -3.0 AABBBBBBBCCCCDDDDDDAA
+   z= -2.5 AABBBBBBBBCCCDDDDDDAA
+   z= -2.0 AABBBBBBBCCCCDDDDDDAA
+   z= -1.5 AABBBBBBBCCCCDDDDDDAA
+   z= -1.0 AABBBBBBBCCCCDDDDDDAA
+   z= -0.5 AABBBBBBBCCCCDDDDDDAA
+   z=  0.0 AABBBBBBBCCCCCDDDDDAA
+   z=  0.5 AABBBBBBBCCCCCDDDDDAA
+   z=  1.0 AABBBBBBBCCCCCDDDDDAA
+   z=  1.5 AABBBBBBBCCCCCDDDDDAA
+   z=  2.0 AABBBBBBBCCCCCCDDDDAA
+   z=  2.5 AABBBBBBBCCCCCCDDDDAA
+   z=  3.0 AABBBBBBBCCCCCCDDDDAA
+   z=  3.5 AABBBBBBBCCCCCCCDDDAA
+   z=  4.0 AABBBBBBBCCCCCCDDDDAA
+   z=  4.5 AABBBBBBCCCCCCCCDDDAA
+   z=  5.0 AABBBBBBCCCCCCCCDDDAA
+   z=  5.5 AABBBBBBCCCCCCCCDDDAA
+   z=  6.0 AACCCCCCCCCCCCCCCCCAA
+   A = lose(守衛乙抓) 洞:守衛甲,阿火,阿水,阿土 放不了
+   B = win[all_sunk] 洞:守衛甲,阿火,阿水,阿土,守衛乙
+   C = lose(守衛乙抓) 洞:守衛甲,阿火,阿水,阿土
+   D = win[] 洞:守衛甲,阿火,阿水,阿土
+== 只放飼料
+  [重跑一致]
+        x: -5.0 -4.0 -3.0 -2.0 -1.0  0.0  1.0  2.0  3.0  4.0  5.0
+   z= -9.0 AABBBBBBBBCCCCCCCCCAA
+   z= -8.5 AABBBBBBBBCCCCCCCCCAA
+   z= -8.0 AABBBBBBBBCCCCCCCCAAA
+   z= -7.5 AABBBBBBBBCCCCCCCCAAA
+   z= -7.0 AABBBBBBBBCCCCCCCCCAA
+   z= -6.5 AABBBBBBBBCCCCCCCCCAA
+   z= -6.0 AABBBBBBBBCCCCCCCCCAA
+   z= -5.5 AABBBBBBBBCCCCCCCCCAA
+   z= -5.0 AABBBBBBBBCCCCCCCCCAA
+   z= -4.5 AABBBBBBBBCCCCCCCCCAA
+   z= -4.0 AABBBBBBBBCCCCCCCCCAA
+   z= -3.5 AABBBBBBBBCCCCCCCCCAA
+   z= -3.0 AABBBBBBBBCCCCCCCCCAA
+   z= -2.5 AABBBBBBBBCCCCCCCCCAA
+   z= -2.0 AABBBBBBBBCCCCCCCCCAA
+   z= -1.5 AABBBBBBBBCCCCCCCCCAA
+   z= -1.0 AABBBBBBBBCCCCCCCCCAA
+   z= -0.5 AABBBBBBBBBCCCCCCCCAA
+   z=  0.0 AABBBBBBBBBCCCCCCCCAA
+   z=  0.5 AABBBBBBBBCCCCCCCCCAA
+   z=  1.0 AABBBBBBBBCCCCCCCCCAA
+   z=  1.5 AABBBBBBBBCCCCCCCCBAA
+   z=  2.0 AABBBBBBBBCCCCCCCBBAA
+   z=  2.5 AABBBBBBBBCCCCCCCBCAA
+   z=  3.0 AABBBBBBBBCCCCCCCCCAA
+   z=  3.5 AABBBBBBBBCCCCCCCCCAA
+   z=  4.0 AABBBBBBBBCCCCCCCCCAA
+   z=  4.5 AABBBBBBBBCCCCCCCCCAA
+   z=  5.0 AABBBBBBBBCCCCCCCCCAA
+   z=  5.5 AABBBBBBBBCCCCCCCCCAA
+   z=  6.0 AABBBBBBBBCCBBBBBBBAA
+   A = lose(守衛甲抓) 放不了
+   B = lose(阿火抓)
+   C = lose(守衛甲抓)
+== 阿火＋阿土 (-9)＋飼料格點，沒處理阿水（應該必輸）
+  [重跑一致]
+        x: -5.0 -4.0 -3.0 -2.0 -1.0  0.0  1.0  2.0  3.0  4.0  5.0
+   z= -9.0 AABBBBBBBEEDDDDDDDDAA
+   z= -8.5 AABBBBBBBEEDDDDDDDDAA
+   z= -8.0 AABBBBBBBEEDDDDDDDAAA
+   z= -7.5 AABBBBBBBEEDDDDDDDAAA
+   z= -7.0 AABBBBBBBEEDDDDDDDDAA
+   z= -6.5 AABBBBBBBEEDDDDDDDDAA
+   z= -6.0 AABBBBBBBEEDDDDDDDDAA
+   z= -5.5 AABBBBBBBEEDDDDDDDDAA
+   z= -5.0 AABBBBBBBEEDDDDDDDDAA
+   z= -4.5 AABBBBBBBEEDDDDDDDDAA
+   z= -4.0 AABBBBBBBEEDDDDDDDDAA
+   z= -3.5 AABBBBBBBEEDDDDDDDDAA
+   z= -3.0 AABBBBBBBEEDDDDDDDDAA
+   z= -2.5 AABBBBBBBDEDDDDDDDDAA
+   z= -2.0 AABBBBBBBEEDDDDDDDDAA
+   z= -1.5 AABBBBBBBEEDDDDDDDDAA
+   z= -1.0 AABBBBBBBEEDDDDDDDDAA
+   z= -0.5 AABBBBBBBEEDDDDDDDDAA
+   z=  0.0 AABBBBBBBEEDDDDDDDDAA
+   z=  0.5 AABBBBBBBEEDDDDDDDDAA
+   z=  1.0 AABBBBBBBEEDDDDDDDDAA
+   z=  1.5 AABBBBBBBEEDDDDDDDDAA
+   z=  2.0 AABBBBBBBEEDDDDDDDDAA
+   z=  2.5 AABBBBBBDEEDDDDDDDDAA
+   z=  3.0 AABBBBBBDEEDDDDDDDDAA
+   z=  3.5 AACBBBBBDEEDDDDDDDDAA
+   z=  4.0 AACBBBBBDEEDDDDDDDDAA
+   z=  4.5 AACDDDBBEEEDDDDDDDDAA
+   z=  5.0 AACDDDDDEEEDDDDDDDDAA
+   z=  5.5 AACDDDDDEEEDDDDDDDDAA
+   z=  6.0 AADDDDDDDEEDDDDDDDDAA
+   A = lose(守衛乙抓) 洞:守衛甲,阿火,阿土 放不了
+   B = lose(阿水抓) 洞:守衛甲,阿火,阿土,守衛乙
+   C = win[all_sunk] 洞:守衛甲,阿火,阿土,阿水,守衛乙
+   D = lose(阿水抓) 洞:守衛甲,阿火,阿土
+   E = lose(守衛乙抓) 洞:守衛甲,阿火,阿土
+== 同上，黃線兩側 2 公尺內每 0.25
+  [重跑一致]
+        x: -2.0 -1.5 -1.0 -0.5  0.0  0.5  1.0  1.5  2.0
+   z= -9.0 AAAAACCCCBBBBBBBB
+   z= -8.8 AAAAACCCCBBBBBBBB
+   z= -8.5 AAAAACCCCBBBBBBBB
+   z= -8.2 AAAAACCCCBBBBBBBB
+   z= -8.0 AAAAACCCCBBBBBBBB
+   z= -7.8 AAAAACCCCBBBBBBBB
+   z= -7.5 AAAAACCCCBBBBBBBB
+   z= -7.2 AAAAAACCCBBBBBBBB
+   z= -7.0 AAAAACCCCBBBBBBBB
+   z= -6.8 AAAAAACCCBBBBBBBB
+   z= -6.5 AAAAAACCCBBBBBBBB
+   z= -6.2 AAAAAACCCBBBBBBBB
+   z= -6.0 AAAAAACCCBBBBBBBB
+   z= -5.8 AAAAAACCCBBBBBBBB
+   z= -5.5 AAAAAACCCBBBBBBBB
+   z= -5.2 AAAAAACCCBBBBBBBB
+   z= -5.0 AAAAAACCCBBBBBBBB
+   z= -4.8 AAAAAACCCBBBBBBBB
+   z= -4.5 AAAAAACCCBBBBBBBB
+   z= -4.2 AAAAAACCCBBBBBBBB
+   z= -4.0 AAAAAACCCBBBBBBBB
+   z= -3.8 AAAAAACCCBBBBBBBB
+   z= -3.5 AAAAAACCCBBBBBBBB
+   z= -3.2 AAAAAABCCBBBBBBBB
+   z= -3.0 AAAAAACCCBBBBBBBB
+   z= -2.8 AAAAAACCCBBBBBBBB
+   z= -2.5 AAAAAABCCBBBBBBBB
+   z= -2.2 AAAAAABCCBBBBBBBB
+   z= -2.0 AAAAAACCCBBBBBBBB
+   z= -1.8 AAAAAACCCBBBBBBBB
+   z= -1.5 AAAAAACCCBBBBBBBB
+   z= -1.2 AAAAAACCCBBBBBBBB
+   z= -1.0 AAAAAACCCBBBBBBBB
+   z= -0.8 AAAAAACCCBBBBBBBB
+   z= -0.5 AAAAAACCCBBBBBBBB
+   z= -0.2 AAAAAACCCBBBBBBBB
+   z=  0.0 AAAAAACCCBBBBBBBB
+   z=  0.2 AAAAABCCCBBBBBBBB
+   z=  0.5 AAAAABCCCBBBBBBBB
+   z=  0.8 AAAAABCCCBBBBBBBB
+   z=  1.0 AAAAACCCCBBBBBBBB
+   z=  1.2 AAAAACCCCBBBBBBBB
+   z=  1.5 AAAAACCCCBBBBBBBB
+   z=  1.8 AAAAACCCCBBBBBBBB
+   z=  2.0 AAAAACCCCBBBBBBBB
+   z=  2.2 AAAAACCCCBBBBBBBB
+   z=  2.5 AAAABCCCCBBBBBBBB
+   z=  2.8 AAAABCCCCBBBBBBBB
+   z=  3.0 AAAABCCCCBBBBBBBB
+   z=  3.2 AAAABCCCCBBBBBBBB
+   z=  3.5 AAAABCCCCBBBBBBBB
+   z=  3.8 AAAABCCCCBBBBBBBB
+   z=  4.0 AAABBCCCCBBBBBBBB
+   z=  4.2 AAABCCCCCBBBBBBBB
+   z=  4.5 AAABCCCCCBBBBBBBB
+   z=  4.8 BAABCCCCCCBBBBBBB
+   z=  5.0 BBBBCCCCCCBBBBBBB
+   A = lose(阿水抓) 洞:守衛甲,阿火,阿土,守衛乙
+   B = lose(阿水抓) 洞:守衛甲,阿火,阿土
+   C = lose(守衛乙抓) 洞:守衛甲,阿火,阿土
