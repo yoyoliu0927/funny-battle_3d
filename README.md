@@ -274,9 +274,6 @@ readme_images/       README 用的截圖（有 .gdignore，Godot 不會匯入）
 - **〈First Light Particles〉**，Yoiyami（[OpenGameArt](https://opengameart.org/node/182244)），CC0：標題畫面的音樂。
 - 各大關的關卡配樂、音效和結局音樂，是用程式即時合成的（沒有音檔），自製。
 
-<!-- TODO（維護者）：First Light Particles 的作者與授權是依檔名和 OpenGameArt 頁面查到的，
-     assets/audio/CREDITS.txt 還寫著「授權：待補」，請組員確認檔案出處後把那份也補上。 -->
-
 ### 3D 模型
 
 | 素材 | 作者 | 授權 | 用在哪裡 |
