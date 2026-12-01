@@ -1,3 +1,7 @@
+
+
+Uploading 天選之雞_宣傳短片_30s.mp4…
+
 <div align="center">
 
 <a href="readme_images/promo.mp4"><img src="readme_images/promo_poster.jpg" alt="宣傳短片：丟一片香蕉皮，工人就滑進冰洞（點圖看影片）" width="720"></a><br>
