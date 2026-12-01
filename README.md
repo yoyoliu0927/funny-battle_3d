@@ -1,11 +1,6 @@
-
-
-Uploading 天選之雞_宣傳短片_30s.mp4…
+https://github.com/user-attachments/assets/05127b5a-0ead-4fdd-8151-650d629d9c81
 
 <div align="center">
-
-<a href="readme_images/promo.mp4"><img src="readme_images/promo_poster.jpg" alt="宣傳短片：丟一片香蕉皮，工人就滑進冰洞（點圖看影片）" width="720"></a><br>
-<sub>▶ 點圖看 30 秒宣傳短片（有聲音，影片檔約 8.6 MB）</sub>
 
 # 天選之雞｜家豪的大冒險
 ### God Chose Chicken
