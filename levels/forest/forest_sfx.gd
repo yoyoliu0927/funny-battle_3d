@@ -18,7 +18,7 @@ const CHUNK := 32768                    # 調音量、轉 16 位元時一步做�
 
 ## 全部的聲音（make_all 的結果照這個順序）
 const NAMES := [
-	"guide", "decoy", "basket", "bucket", "chop", "fall", "flick", "ignite", "crackle",
+	"guide", "decoy", "chirp", "basket", "bucket", "chop", "fall", "flick", "ignite", "crackle",
 	"stomp", "bonk", "peck", "ouch", "down", "swat", "sniff", "rescue", "win", "lose",
 	"go", "warn", "check", "bgm_plan", "bgm_run",
 ]
@@ -76,7 +76,7 @@ static func _plan() -> Array:
 		"bgm_plan": _bgm_plan, "bgm_run": _bgm_run,
 	}
 	var short := {
-		"guide": guide, "decoy": decoy, "basket": basket, "bucket": bucket,
+		"guide": guide, "decoy": decoy, "chirp": chirp, "basket": basket, "bucket": bucket,
 		"chop": chop, "fall": fall, "flick": flick, "ignite": ignite, "crackle": crackle,
 		"stomp": stomp, "bonk": bonk, "peck": peck, "ouch": ouch, "down": down,
 		"swat": swat, "sniff": sniff, "go": go,
@@ -378,6 +378,29 @@ static func decoy() -> AudioStreamWAV:
 		var f := 320.0 + 520.0 * sin(PI * minf(k * 1.4, 1.0)) + 40.0 * sin(TAU * 22.0 * t)
 		ph += f / RATE
 		s[j] = sin(TAU * ph) * sin(PI * k) * 0.6
+	return _wav(_norm(s, 0.7))
+
+## 鳥叫：兩聲快速往上滑的「啾啾」，接一小段顫音（小鳥在叫）
+static func chirp() -> AudioStreamWAV:
+	var s := _buf(0.75)
+	for c in 2:
+		var start := int((c * 0.13) * RATE)
+		var n := int(0.09 * RATE)
+		var ph := 0.0
+		for j in n:
+			var t := float(j) / RATE
+			var k := t / 0.09
+			var f := 2600.0 + 1700.0 * k + 160.0 * sin(TAU * 60.0 * t)
+			ph += f / RATE
+			s[start + j] += sin(TAU * ph) * sin(PI * k) * 0.55
+	var t0 := int(0.3 * RATE)
+	var ph2 := 0.0
+	for j in int(0.4 * RATE):
+		var t := float(j) / RATE
+		var k := t / 0.4
+		var f := 3400.0 - 500.0 * k + 420.0 * sin(TAU * 26.0 * t)
+		ph2 += f / RATE
+		s[t0 + j] += sin(TAU * ph2) * sin(PI * k) * (0.5 + 0.5 * absf(sin(TAU * 13.0 * t))) * 0.35
 	return _wav(_norm(s, 0.7))
 
 ## 放籃子：藤編窸窣＋輕輕落地

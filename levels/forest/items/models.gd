@@ -34,7 +34,27 @@ static func ball(parent: Node3D, r: float, pos: Vector3, mat: Material) -> MeshI
 	parent.add_child(mi)
 	return mi
 
-## 假獵物：一隻蹲著的棕色兔子（頭朝 +Z）
+## 鳥叫：一隻停在插進土裡的小樹枝上、張嘴在叫的黃色小鳥（頭朝 +Z）
+static func chirp(root: Node3D) -> void:
+	var twig := toon(Color(0.42, 0.28, 0.14))
+	var yellow := toon(Color(0.98, 0.80, 0.22))
+	var wing := toon(Color(0.86, 0.55, 0.14))
+	var beak := toon(Color(0.95, 0.45, 0.12))
+	var eye := toon(Color(0.08, 0.06, 0.05))
+	box(root, Vector3(0.07, 0.62, 0.07), Vector3(0, 0.31, 0), twig)              # 樹枝
+	box(root, Vector3(0.34, 0.05, 0.05), Vector3(0, 0.6, 0), twig)               # 橫的枝
+	box(root, Vector3(0.2, 0.04, 0.2), Vector3(0, 0.02, 0), toon(Color(0.42, 0.3, 0.16)))
+	ball(root, 0.13, Vector3(0, 0.76, 0), yellow)                               # 身體
+	ball(root, 0.09, Vector3(0, 0.92, 0.07), yellow)                            # 頭
+	box(root, Vector3(0.06, 0.03, 0.09), Vector3(0, 0.93, 0.18), beak, Vector3(-0.35, 0, 0))   # 張開的嘴（上）
+	box(root, Vector3(0.05, 0.025, 0.07), Vector3(0, 0.885, 0.165), beak, Vector3(0.3, 0, 0))  # 張開的嘴（下）
+	box(root, Vector3(0.025, 0.03, 0.02), Vector3(-0.05, 0.95, 0.13), eye)
+	box(root, Vector3(0.025, 0.03, 0.02), Vector3(0.05, 0.95, 0.13), eye)
+	box(root, Vector3(0.04, 0.14, 0.18), Vector3(-0.12, 0.77, -0.01), wing, Vector3(0.3, 0, 0.2))
+	box(root, Vector3(0.04, 0.14, 0.18), Vector3(0.12, 0.77, -0.01), wing, Vector3(0.3, 0, -0.2))
+	box(root, Vector3(0.1, 0.04, 0.16), Vector3(0, 0.74, -0.18), wing, Vector3(0.5, 0, 0))   # 尾巴
+
+## 假獵物（舊的道具，已經換成鳥叫；留著模型給以前的截圖、測試用）：一隻蹲著的棕色兔子（頭朝 +Z）
 static func decoy(root: Node3D) -> void:
 	var fur := toon(Color(0.62, 0.42, 0.24))
 	var dark := toon(Color(0.45, 0.28, 0.16))

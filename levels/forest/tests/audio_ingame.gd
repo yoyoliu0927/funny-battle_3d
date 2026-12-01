@@ -46,8 +46,15 @@ func _go() -> void:
 	for c in bt.fx_root.get_children():
 		if c is AudioStreamPlayer3D:
 			players += 1
-	ok(players >= 2, "放道具有出聲（%d 個場上音效）" % players)
+	ok(players == 1, "插旗子有出聲；鳥叫準備階段先不叫（%d 個場上音效）" % players)
 	bt.start()
+	await process_frame
+	await process_frame
+	var chirped := false
+	for c in bt.fx_root.get_children():
+		if c is AudioStreamPlayer3D and (c as AudioStreamPlayer3D).stream == bt._sounds.get("chirp"):
+			chirped = true
+	ok(chirped, "開打那一刻鳥叫響了")
 	for i in 150:
 		await process_frame
 	ok(bt._music["bgm_run"].volume_db > -20.0 and bt._music["bgm_plan"].volume_db < -40.0,

@@ -1,17 +1,24 @@
 extends "res://scripts/battle/battle_base.gd"
 ## 森林戰局。
 ## 伐木工會去砍離自己最近、還沒人佔的樹；砍倒的樹變成橫躺的樹幹，會擋路、也會擋火。
-## 抽菸的人每隔一陣子彈一根菸蒂；菸被打斷（去看假獵物、挨打）也會丟在地上。
+## 抽菸的人每隔一陣子彈一根菸蒂；菸被打斷（轉頭看鳥叫、挨打）也會丟在地上。
 ## 菸蒂放著不管就會點著附近的樹，火會往旁邊延燒。家豪走過去可以踩熄。
 ## 站著的樹會擋住視線，從樹後面摸過去就能偷襲。
-## 假獵物把附近的人引開（狼外婆不理）。外婆的籃子只引得動狼外婆。
+## 鳥叫：附近的人（木屋門口的話連狼外婆）轉頭看 2.5 秒，不走過去、不砍樹不抽菸，背對家豪＝偷襲的機會。
+## 風（煙圈）：每隔一陣子換方向，火只往下風處延燒、燒得比較遠。
 ## 引路點照放下的順序走；走到人旁邊會停下來打。
 ## 狼外婆守著小紅帽：家豪闖進屋會被拍出門外。只有外婆的籃子引得開她，趁她在聞的時候進屋才救得到。
 ## 家豪不會自己跑進木屋，要用引路點帶他進去（外面的人都倒了才會自己去）。
 
 const CHOP_TIME := 5.0
 const LURE_LIFE := 12.0
-const ATTRACT := 7.0           # 假獵物的吸引範圍（舊版 11 公尺，整張圖的人都被拉過去，變成一團）
+const ATTRACT := 7.0           # 鳥叫聽得到的範圍
+const CHIRP_TIME := 2.5        # 鳥叫一次，大家轉頭看幾秒（準備階段放的，開打那一刻才叫）
+const WIND_EVERY := 14.0       # 風多久換一次方向
+const WIND_DOWN := 0.35        # 下風：往鄰樹的方向和風向的夾角 cos 至少這麼多才燒得過去
+const WIND_REACH := 1.35       # 下風處燒得比較遠（延燒距離乘上這個）
+const WIND_CHANCE := 0.85      # 有風時往下風延燒的機率
+const MAX_FIRE_LIGHTS := 2     # 網頁版一關最多 4 盞點光源：火最多亮 2 盞，其他的火只有自發光
 const ENGAGE := 2.55          # 家豪走到這麼近就會停下來打
 const STICKY := 4.4           # 已經開打的話，拉開到這麼遠才會回去跟引路點
 const LOCK := ["windup", "recover", "stagger", "down", "getup", "slip", "startled"]
@@ -44,7 +51,6 @@ const SPREAD_CHANCE := 0.55   # 延燒的機率（固定 seed，每次重玩都�
 const BURN_TIME := 9.0        # 燒多久變成焦黑的樹樁
 const LOS_R := 0.55           # 視線離樹幹這麼近就被擋住
 const BASKET_LIFE := 9.0
-const LURE_START_R := 7.0     # 木屋門口的假獵物：家豪走到離門這麼近才開始算時間（準備階段先放也不會過期）
 const BUCKET_R := 3.8         # 水桶潑到多遠
 const WET_TIME := 26.0        # 淋濕的樹這麼久（開打後的秒數）點不著
 const CUT_GAP := 5.0          # 兩段特寫之間至少隔幾秒（遊戲時間）
@@ -83,7 +89,14 @@ var hood_home := Vector3.ZERO
 var hood_run := 0.0
 var escape_point := Vector3(0, 0, 4.4)
 var guides: Array = []        # {pos, node, label, used}
-var decoys: Array = []        # {pos, node, life}
+var decoys: Array = []        # 鳥叫 {pos, node, life, sung, rings}
+var wind_on := false
+var wind_dir := Vector3(1, 0, 0)
+var _wind_t := 0.0
+var _wind_rng := RandomNumberGenerator.new()
+var _wind_ui: Control
+var _leaves: CPUParticles3D
+var _puffs := {}              # 抽菸的人 → 菸頭那團煙（建一次記住，不要每一畫面 find_child）
 var fail := ""
 var warn_trees := false
 var warn_hood := false
@@ -107,6 +120,10 @@ func _tree_cap() -> int:
 
 ## 抽菸的人會彈菸蒂（會起火）
 func _want_smoke() -> bool:
+	return false
+
+## 這一小關有沒有風（煙圈）
+func _want_wind() -> bool:
 	return false
 
 func _want_hood() -> bool:
@@ -143,6 +160,7 @@ func _level_setup() -> void:
 	want_smoke = _want_smoke()
 	want_hood = _want_hood()
 	butt_every = _butt_every()
+	wind_on = _want_wind()
 	chop_time = _chop_time()
 	hood_cap = _hood_cap()
 	var listed = world.get("trees")
@@ -165,6 +183,8 @@ func _level_setup() -> void:
 		_plain_dark(hint)
 	_build_goals()
 	_cover_hotbar_stickers.call_deferred()   # 道具欄是 _level_setup 之後才建的
+	if wind_on:
+		_build_wind()
 	_setup_audio()
 	auto_next = false                        # 過關後不自動出發，按空白鍵才去下一關（見 go_next_stage）
 	if not _tutorial_steps().is_empty():
@@ -287,7 +307,7 @@ func _sound_step() -> void:
 
 func cast(i: int, p: Vector3) -> bool:
 	var ok := super(i, p)
-	if ok and i < items.size():
+	if ok and i < items.size() and String(items[i].id) != "decoy":
 		sfx(String(items[i].id), ground(p))
 	return ok
 
@@ -390,6 +410,16 @@ func _set_tut_step(i: int) -> void:
 		pause_menu.hotkey = tutorial_step < 0
 
 func _input(event: InputEvent) -> void:
+	# T 再看教學、過關後空白鍵前往下一關（共用的 _unhandled_input 不覆寫）
+	var kev := event as InputEventKey
+	if kev and kev.pressed and not kev.echo and not (tut and tut.active()):
+		if kev.physical_keycode == KEY_T:
+			replay_tutorial()
+			get_viewport().set_input_as_handled()
+			return
+		if kev.physical_keycode == KEY_SPACE and go_next_stage():
+			get_viewport().set_input_as_handled()
+			return
 	if tutorial_step < 0:
 		return
 	var key_ev := event as InputEventKey
@@ -427,6 +457,7 @@ func _wear_smoke(f: Fighter) -> void:
 	_peg(f.node, Vector3(0.05, 0.05, 0.22), Vector3(0.22, 1.55, 0.32), _tint(Color(0.9, 0.9, 0.86)))
 	var puff := _peg(f.node, Vector3(0.18, 0.18, 0.18), Vector3(0.22, 1.75, 0.48), _tint(Color(0.8, 0.8, 0.82)))
 	puff.name = "CigarettePuff"
+	_puffs[f] = puff
 
 func _peg(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot := Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -447,8 +478,11 @@ func _level_reset() -> void:
 		world.call("set_look", 0.0)
 	_place_goal_line()
 	_cut_off()
-	Engine.time_scale = 1.0
+	end_slow_motion()
 	_slow_until = 0
+	_wind_rng.seed = int(world.get("world_seed") if world.get("world_seed") != null else 0) + 55
+	_wind_t = 0.0
+	_set_wind(_wind_rng.randi_range(0, 7), false)
 	_cut_gap = 0.0
 	_seen.clear()
 	guides.clear()
@@ -537,16 +571,6 @@ func _build_range_ring() -> void:
 	_range.visible = false
 	world.add_child(_range)
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).physical_keycode == KEY_T:
-		replay_tutorial()
-		get_viewport().set_input_as_handled()
-		return
-	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).physical_keycode == KEY_SPACE:
-		if go_next_stage():
-			get_viewport().set_input_as_handled()
-			return
-	super(event)
 
 ## 過關前往下一關時，共用程式在 _process 裡換場景，換完還會接著瞄準；
 ## 那時這一關已經離開場景樹（沒有 viewport、鏡頭位置），直接不瞄，不然會噴錯
@@ -604,7 +628,7 @@ func decoy_error(p: Vector3) -> String:
 		return err
 	for d in decoys:
 		if d.life > 0.0 and flat_dist(d.pos, p) < 1.4:
-			return "離另一隻太近"
+			return "離另一個鳥叫太近"
 	if want_hood and _wolf_lure_spot(p):
 		for b in baskets:
 			if b.life > 0.0:
@@ -634,19 +658,33 @@ func add_decoy(p: Vector3) -> void:
 	var root := Node3D.new()
 	root.position = ground(p)
 	fx_root.add_child(root)
-	Models.decoy(root)
-	decoys.append({"pos": ground(p), "node": root, "life": LURE_LIFE})
-	log_event("放了一隻假獵物")
-	# 放在木屋裡或門口：狼外婆也會走過去聞（她不理外面的假獵物）
+	Models.chirp(root)
+	var rings := Node3D.new()
+	rings.name = "Rings"
+	rings.visible = false
+	root.add_child(rings)
+	for k in 3:
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.9
+		tm.outer_radius = 1.0
+		tm.rings = 24
+		tm.ring_segments = 4
+		ring.mesh = tm
+		ring.material_override = fx_material(Color(1.0, 0.95, 0.6, 0.7))
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rings.add_child(ring)
+	decoys.append({"pos": ground(p), "node": root, "life": CHIRP_TIME, "sung": false, "rings": rings})
+	log_event("放了一個鳥叫")
+	# 放在木屋裡或門口：狼外婆也會轉頭去看（外面的鳥叫她聽不到）
 	if want_hood and not hood_saved and _wolf_lure_spot(p):
-		baskets.append({"pos": ground(p), "node": root, "life": BASKET_LIFE, "on": false})
-		log_event("狼外婆被假獵物引開")
+		baskets.append({"pos": ground(p), "node": root, "life": CHIRP_TIME})
 
-## 木屋裡或門口（假獵物放在這裡才引得動狼外婆）
+## 木屋裡或門口（鳥叫在這裡才引得開狼外婆）
 func _wolf_lure_spot(p: Vector3) -> bool:
 	return world.has_method("in_house") and (world.in_house(p.x, p.z) or flat_dist(p, escape_point) <= 3.2)
 
-## （舊的外婆的籃子，已經併進假獵物；留著給 baskets 清單用）
+## （舊的外婆的籃子，已經併進鳥叫；baskets 清單現在記「狼外婆在看的那一聲鳥叫」）
 func basket_error(p: Vector3) -> String:
 	if not want_hood or not world.has_method("in_house"):
 		return "這一關沒有狼外婆"
@@ -890,13 +928,15 @@ func _ignite_tree(i: int, why: String) -> void:
 	var base := _cone(0.3, 0.7, Color(1.0, 0.55, 0.12), 2.0)
 	base.position = Vector3(0.12, 0.35, 0.1)
 	tongues.add_child(base)
-	var light := OmniLight3D.new()
-	light.name = "Glow"
-	light.light_color = Color(1.0, 0.55, 0.2)
-	light.light_energy = 1.6
-	light.omni_range = 5.5
-	light.position.y = h + 0.8
-	root.add_child(light)
+	if _fire_lights() < MAX_FIRE_LIGHTS:
+		var light := OmniLight3D.new()
+		light.name = "Glow"
+		light.light_color = Color(1.0, 0.55, 0.2)
+		light.light_energy = 1.6
+		light.omni_range = 5.5
+		light.shadow_enabled = false
+		light.position.y = h + 0.8
+		root.add_child(light)
 	var emb := CPUParticles3D.new()
 	emb.name = "Embers"
 	emb.amount = 22
@@ -1027,7 +1067,7 @@ func _tick_fire(dt: float) -> void:
 		t.fire += dt
 		if not t.spread and t.fire >= SPREAD_AFTER:
 			t.spread = true
-			if _fire_rng.randf() < SPREAD_CHANCE:
+			if _fire_rng.randf() < (WIND_CHANCE if wind_on else SPREAD_CHANCE):
 				var j := _spread_target(i)
 				if j >= 0:
 					_ignite_tree(j, "火延燒到旁邊的樹")
@@ -1038,13 +1078,18 @@ func _tick_fire(dt: float) -> void:
 func _spread_target(i: int) -> int:
 	var from: Vector3 = grove[i].pos
 	var best := -1
-	var bd := SPREAD_R
+	var bd := SPREAD_R * (WIND_REACH if wind_on else 1.0)
 	for j in grove.size():
 		if j == i or not grove[j].alive or float(grove[j].get("wet", 0.0)) > 0.0:
 			continue
 		var d := flat_dist(from, grove[j].pos)
 		if d >= bd or _log_between(from, grove[j].pos):
 			continue
+		if wind_on:
+			var to: Vector3 = grove[j].pos - from
+			to.y = 0.0
+			if to.normalized().dot(wind_dir) < WIND_DOWN:
+				continue          # 有風：只往下風處燒
 		bd = d
 		best = j
 	return best
@@ -1077,6 +1122,15 @@ func _burn_out(t: Dictionary) -> void:
 	_peg(stump, Vector3(0.12, 0.5, 0.12), Vector3(0.12, h * 0.5 + 0.2, 0.02), _tint(Color(0.1, 0.08, 0.07)), Vector3(0, 0, -0.5))
 	_puff(t.pos + Vector3(0, h * 0.6, 0), Color(0.32, 0.3, 0.3))
 	log_event("一棵樹燒成焦炭")
+
+## 現在亮著幾盞火光
+func _fire_lights() -> int:
+	var n := 0
+	for t in grove:
+		var fl = t.get("flame")
+		if fl != null and is_instance_valid(fl) and (fl as Node3D).get_node_or_null("Glow") != null:
+			n += 1
+	return n
 
 func _burning() -> int:
 	var n := 0
@@ -1179,23 +1233,27 @@ func _level_step(dt: float) -> void:
 	_mark_saved()
 	if want_hood and not hood_saved and enemies_left() == 0 and _wolf_guarding() and not _seen.has("wait_tip") and baskets.is_empty():
 		_seen["wait_tip"] = true
-		toast("外面的人都倒了！把假獵物放在木屋門口，引開狼外婆", 2.6)
+		toast("外面的人都倒了！讓家豪站到門口，再在門口放鳥叫引開狼外婆", 2.8)
 	if want_hood and not hood_saved and not _wolf_sniffing():
 		dinner += dt
 	for d in decoys:
 		if d.life > 0.0:
+			if not d.sung:
+				_sing(d)
 			d.life -= dt
 			if d.life <= 0.0:
 				(d.node as Node3D).visible = false
 	for b in baskets:
 		if b.life > 0.0:
-			if not b.get("on", true) and flat_dist(bird.pos, escape_point) < LURE_START_R:
-				b["on"] = true
-				toast("狼外婆去聞假獵物了！趕快進屋（%d 秒）" % int(BASKET_LIFE), 1.8)
-			if b.get("on", true) and bird.state != "fly" and flat_dist(bird.pos, escape_point) < LURE_START_R + 3.0:
-				b.life -= dt
-			if b.life <= 0.0:
-				(b.node as Node3D).visible = false
+			b.life -= dt
+	if wind_on:
+		_wind_t += dt
+		if _wind_t >= WIND_EVERY:
+			_wind_t = 0.0
+			var k := _wind_rng.randi_range(0, 7)
+			if k == int(round(atan2(wind_dir.z, wind_dir.x) / (PI * 0.25))) % 8:
+				k = (k + 3) % 8
+			_set_wind(k, true)
 	if world.has_method("set_look"):
 		world.call("set_look", _look_k())
 	_tick_butts(dt)
@@ -1205,6 +1263,89 @@ func _level_step(dt: float) -> void:
 	_move_hood(dt)
 	_warnings()
 	_sync_goals()
+
+## 鳥叫第一次叫（準備階段放的，開打那一刻才叫）
+func _sing(d: Dictionary) -> void:
+	d.sung = true
+	(d.rings as Node3D).visible = true
+	sfx("chirp", d.pos)
+	_pop("啾啾！", d.pos + Vector3(0, 1.3, 0), Color(1.0, 0.95, 0.55))
+	var heard := 0
+	for f in enemies:
+		if f.alive() and f.kind != "wolf" and flat_dist(f.pos, d.pos) < ATTRACT:
+			heard += 1
+	for b in baskets:
+		if b.pos == d.pos:
+			heard += 1
+			log_event("狼外婆轉頭去看鳥叫")
+	log_event("鳥叫響了（%d 個人轉頭）" % heard)
+
+## 換風向（k＝0..7，往哪個方向吹：0 東、2 南、4 西、6 北）
+func _set_wind(k: int, announce: bool) -> void:
+	var a := float(k) * PI * 0.25
+	wind_dir = Vector3(cos(a), 0.0, sin(a))
+	if _leaves:
+		_leaves.direction = wind_dir + Vector3(0, -0.15, 0)
+		_leaves.gravity = wind_dir * 1.6 + Vector3(0, -0.35, 0)
+	if announce and wind_on:
+		log_event("風向變了")
+		toast("風向變了！火會往下風處燒", 1.4)
+
+## 風的提示：畫面左邊一個小牌子，箭頭跟著鏡頭轉（箭頭朝上＝往畫面裡面吹）；地上飄落葉
+func _build_wind() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 5
+	add_child(layer)
+	_wind_ui = WindBadge.new()
+	_wind_ui.position = Vector2(24, 300)          # 在左上角目標卡的下面
+	_wind_ui.size = Vector2(118, 96)
+	_wind_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_wind_ui)
+	_leaves = CPUParticles3D.new()
+	_leaves.name = "WindLeaves"
+	_leaves.amount = 36
+	_leaves.lifetime = 5.0
+	_leaves.preprocess = 5.0
+	_leaves.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	var lo = world.get("play_min")
+	var hi = world.get("play_max")
+	var half := Vector3(12, 1.0, 10)
+	var mid := Vector3(0, 3.0, 0)
+	if lo is Vector2 and hi is Vector2:
+		half = Vector3((hi.x - lo.x) * 0.5, 1.0, (hi.y - lo.y) * 0.5)
+		mid = Vector3((hi.x + lo.x) * 0.5, 3.0, (hi.y + lo.y) * 0.5)
+	_leaves.emission_box_extents = half
+	_leaves.position = mid
+	_leaves.spread = 25.0
+	_leaves.initial_velocity_min = 1.2
+	_leaves.initial_velocity_max = 2.4
+	_leaves.angular_velocity_min = -180.0
+	_leaves.angular_velocity_max = 180.0
+	var q := QuadMesh.new()
+	q.size = Vector2(0.16, 0.1)
+	_leaves.mesh = q
+	_leaves.material_override = fx_material(Color(0.86, 0.6, 0.2, 0.9))
+	_leaves.color = Color(1, 1, 1)
+	world.add_child(_leaves)
+	_set_wind(0, false)
+
+func _update_wind_ui() -> void:
+	if _wind_ui == null or camera == null or not camera.is_inside_tree():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		cam = camera
+	var fwd := -cam.global_basis.z
+	fwd.y = 0.0
+	var right := cam.global_basis.x
+	right.y = 0.0
+	if fwd.length() < 0.01:
+		return
+	fwd = fwd.normalized()
+	right = right.normalized()
+	(_wind_ui as WindBadge).angle = atan2(wind_dir.dot(right), wind_dir.dot(fwd))
+	(_wind_ui as WindBadge).left = WIND_EVERY - _wind_t
+	_wind_ui.queue_redraw()
 
 func _level_step_ended(dt: float) -> void:
 	_tick_cut(dt)
@@ -1356,6 +1497,16 @@ func _tick_enemy(f: Fighter, dt: float) -> void:
 	elif f.kind == "chopper" or f.kind == "smoker":
 		_tick_worker(f, dt)
 	else:
+		# 巡邏的人（工頭）：沒在打架的話，聽到鳥叫一樣會停下來轉頭看
+		var c := _nearest_decoy(f.pos)
+		if f.alive() and c >= 0 and not (f.state in LOCK):
+			f.data["listened"] = true
+			_tick_listen(f, dt, c)
+			return
+		if f.data.get("listened", false):
+			f.data["listened"] = false
+			if f.state == "lure":
+				f.set_state("patrol")
 		super(f, dt)
 
 func _tick_wolf(f: Fighter, dt: float) -> void:
@@ -1368,21 +1519,12 @@ func _tick_wolf(f: Fighter, dt: float) -> void:
 	var bi := _basket_active() if not hood_saved else -1
 	if bi >= 0:
 		# 外婆的籃子：走過去聞，聞的時候小紅帽的計時停下來
-		var spot: Vector3 = ground(world.clamp_house(baskets[bi].pos))
-		if flat_dist(f.pos, spot) > 0.4:
-			if f.state != "basket":
-				f.set_state("basket")
-				log_event("狼外婆被假獵物引開")
-			_walk(f, spot, f.speed, dt)
-			anim(f, "Walk", 0.8)
-			f.pos = ground(world.clamp_house(f.pos))
-			return
+		# 鳥叫：站在原地轉頭看 2.5 秒，這時候她沒在看著小紅帽
 		if f.state != "sniff":
 			f.set_state("sniff")
 			anim(f, "Idle")
-			_pop("嗅嗅…", f.pos + Vector3(0, 2.9, 0), Color(1.0, 0.9, 0.7))
-			sfx("sniff", f.pos)
-			_cut("basket", f.pos + Vector3(0, 1.4, 0), 1.6, 6.4, 0.9, true, Vector3(0, 0, 1))
+			_pop("？", f.pos + Vector3(0, 2.9, 0), Color(1.0, 0.9, 0.7))
+			_cut("basket", f.pos + Vector3(0, 1.4, 0), 1.2, 6.4, 0.9, true, Vector3(0, 0, 1))
 		_face(f, baskets[bi].pos)
 		return
 	if not hood_saved and _bird_inside():
@@ -1452,11 +1594,11 @@ func _swat_out(f: Fighter) -> void:
 	start_fly(ground(out), FLY_TIME, FLY_PEAK, "land")
 	if not _seen.has("swat_tip"):
 		_seen["swat_tip"] = true
-		toast("狼外婆守著小紅帽！先把假獵物放在門口引開她", 2.2)
+		toast("狼外婆守著小紅帽！家豪到門口時，在門口放鳥叫讓她轉頭", 2.4)
 	_cut("swat", (f.pos + escape_point) * 0.5 + Vector3(0, 1.2, 0), 1.4, 5.8, 1.6, true, Vector3(0, 0, 1))
 
 func _tick_worker(f: Fighter, dt: float) -> void:
-	# 菸被打斷（去看假獵物、挨打、倒下）：手上那根掉在地上
+	# 菸被打斷（轉頭看鳥叫、挨打、倒下）：手上那根掉在地上
 	if f.kind == "smoker" and f.data.get("lit", false) and f.state != "smoke":
 		f.data["lit"] = false
 		if want_smoke:
@@ -1466,12 +1608,13 @@ func _tick_worker(f: Fighter, dt: float) -> void:
 	if f.state in LOCK:
 		_tick_melee(f, dt)
 		return
-	if _bird_close(f):
-		_fight(f, dt)
-		return
+	# 鳥叫比家豪優先：就算已經在跟家豪打，只要不是出招到一半，就會轉頭去看
 	var lure := _nearest_decoy(f.pos)
 	if lure >= 0:
-		_tick_lure(f, dt, lure)
+		_tick_listen(f, dt, lure)
+		return
+	if _bird_close(f):
+		_fight(f, dt)
 		return
 	if f.aggro and bird.alive() and flat_dist(f.pos, bird.pos) < f.vision_range + 1.2:
 		_fight(f, dt)
@@ -1499,20 +1642,17 @@ func _fight(f: Fighter, _dt: float) -> void:
 		f.set_state("alert")
 	_tick_melee(f, _dt)
 
-func _tick_lure(f: Fighter, _dt: float, idx: int) -> void:
+## 聽到鳥叫：停下手邊的事、站在原地轉頭看（不走過去），2.5 秒內背對家豪
+func _tick_listen(f: Fighter, _dt: float, idx: int) -> void:
 	var d: Dictionary = decoys[idx]
-	if f.state != "lure" and f.state != "goto":
-		log_event("%s去看假獵物" % f.name)
-	if flat_dist(f.pos, d.pos) > 0.85:
-		if f.state != "goto":
-			f.set_state("goto")
-		_walk(f, d.pos, f.speed, _dt)
-		anim(f, "Walk", 0.85)
-	else:
-		if f.state != "lure":
-			f.set_state("lure")
-			anim(f, "Idle")
-		_face(f, d.pos)
+	f.aggro = false              # 忘了家豪：這 2.5 秒裡家豪啄下去就是偷襲
+	f.alert_t = -1.0
+	if f.state != "lure":
+		f.set_state("lure")
+		anim(f, "Idle")
+		_pop("？", f.pos + Vector3(0, 2.6, 0), Color(1.0, 0.95, 0.6))
+		log_event("%s轉頭看鳥叫" % f.name)
+	_face(f, d.pos)
 
 func _tick_chop(f: Fighter, _dt: float) -> void:
 	var idx := _claim_tree(f)
@@ -1632,8 +1772,8 @@ var _stuck_pos := Vector3.ZERO
 ## 家豪走路被倒下的樹幹、樹、石頭卡住超過 1 秒：拍翅小跳過去（朝他要去的方向 2.5 公尺）
 func _unstick(dt: float) -> void:
 	var b := bird
-	if not (b.state in ["charge", "return"]):
-		_stuck_t = 0.0
+	if not (b.state in ["charge", "return"]) or (_door_wait() and flat_dist(b.pos, escape_point) < 0.9):
+		_stuck_t = 0.0       # 在門口等狼外婆轉頭不算卡住
 		return
 	if flat_dist(b.pos, _stuck_pos) < 0.12:
 		_stuck_t += dt
@@ -1649,32 +1789,41 @@ func _unstick(dt: float) -> void:
 		goal = g.pos
 	elif b.target != null:
 		goal = (b.target as Fighter).pos
+	elif _door_wait():
+		goal = escape_point
 	elif hood != null:
 		goal = hood.position
-	var dir := goal - b.pos
+	# 往「繞過木屋的路」的下一個點跳，不是直直朝目標（不然會從牆上跳進木屋，被狼外婆一直拍）
+	var step_to: Vector3 = world.route_point(b.pos, goal) if world.has_method("route_point") else goal
+	var dir := step_to - b.pos
 	dir.y = 0.0
 	if dir.length() < 0.5:
 		return
 	dir = dir.normalized()
-	var dest := b.pos + dir * minf(2.8, flat_dist(goal, b.pos))
+	var dest := b.pos + dir * minf(2.8, flat_dist(step_to, b.pos))
 	if hits_obstacle(Vector2(dest.x, dest.z)):
 		dest = b.pos + dir.rotated(Vector3.UP, 0.7) * 2.8
-	start_fly(ground(world.clamp_play(dest)), HOP_TIME + 0.3, 1.5, "land")
+	dest = world.clamp_play(dest)
+	if wall_crossing(b.pos, dest) != null:
+		return               # 會跳過牆：不跳，讓她照著路慢慢繞
+	start_fly(ground(dest), HOP_TIME + 0.3, 1.5, "land")
 	log_event("家豪被擋住，拍翅飛過去")
 
-func _tick_bird(dt: float) -> void:
+## 森林的家豪 AI：跟著引路點、打旁邊的人、外面打完才去木屋。共用的 _tick_bird 先問這裡，回傳 true 就不跑內建的。
+func _tick_bird_custom(dt: float) -> bool:
 	var b := bird
 	if not b.alive():
-		return
-	_unstick(dt)
-	b.t += dt
+		return true
 	if b.state != "fly":
 		_apply_knockback(b, dt)
 	var close := _sticky_enemy()
 	var nxt := nearest_enemy(b.pos)
 	b.target = close if close != null else nxt
-	if b.target == null and _next_guide() == null and not _hood_last():
-		return
+	var idle: bool = b.target == null and _next_guide() == null and not _hood_last() and not _door_wait()
+	if idle and b.state in ["charge", "return"]:
+		return true          # 沒事做：站著等（飛到一半、出招到一半的動作照樣做完）
+	if not idle:
+		_unstick(dt)
 	if b.state in ["charge", "return", "feed", "linger"]:
 		var fi := _nearest_feed(b.pos, FEED_SENSE)
 		if fi >= 0:
@@ -1742,6 +1891,7 @@ func _tick_bird(dt: float) -> void:
 				_face(b, b.target.pos)
 			if b.t >= 0.7:
 				b.set_state("charge")
+	return true
 
 func _bird_toward(dt: float) -> void:
 	var b := bird
@@ -1766,6 +1916,12 @@ func _bird_toward(dt: float) -> void:
 		# 外面的人都倒了、也沒有旗子：最後才自己走進木屋
 		if _hood_last():
 			_bird_walk(hood.position, b.speed, dt, "charge")
+		elif _door_wait():
+			# 狼外婆還看著：走到門口等著。這時在門口放鳥叫，她一轉頭家豪就溜進去
+			if flat_dist(b.pos, escape_point) > 0.6:
+				_bird_walk(escape_point, b.speed, dt, "charge")
+			else:
+				_face(b, hood_home)
 		return
 	b.target = far
 	_bird_walk(far.pos, b.speed, dt, "charge")
@@ -1773,6 +1929,10 @@ func _bird_toward(dt: float) -> void:
 		b.set_state("windup")
 
 ## 外面的人都倒了才會自己去救；狼外婆還守著的話在門外等（不然一直被拍出來），等玩家把她引開
+## 外面的人都倒了，可是狼外婆還守著：家豪在門口等
+func _door_wait() -> bool:
+	return want_hood and not hood_saved and hood != null and enemies_left() == 0 and _wolf_guarding()
+
 func _hood_last() -> bool:
 	return want_hood and not hood_saved and hood != null and enemies_left() == 0 and not _wolf_guarding()
 
@@ -1848,8 +2008,19 @@ func sees_bird(f: Fighter) -> bool:
 	return true
 
 ## 偷襲：拍家豪和被嚇到的人
+## 偷襲：先嚇他一跳（共用的偷襲）。如果他正轉頭看鳥叫，這一下打得特別重（多一啄的傷害）
+const CHIRP_SNEAK_BONUS := 2.5
 func _sneak(f: Fighter) -> void:
+	var listening := f.state == "lure" and _nearest_decoy(f.pos) >= 0
 	super(f)
+	if listening and f.alive():
+		f.hp = maxf(f.hp - CHIRP_SNEAK_BONUS, 0.0)
+		log_event("%s正在看鳥叫，這一下打得特別重（剩 %d）" % [f.name, ceili(f.hp)])
+		_pop("重擊！", f.pos + Vector3(0, 2.6, 0), Color(1.0, 0.85, 0.3))
+		if f.hp <= 0.0:
+			f.set_state("dead")
+			anim(f, "Death")
+			log_event("%s倒下了" % f.name)
 	sneaks += 1
 	_burst(f.pos + Vector3(0, 1.4, 0), "star", 12)
 	sfx("bonk", f.pos)
@@ -1967,18 +2138,18 @@ func _cutting() -> bool:
 func _process(dt: float) -> void:
 	super(dt)
 	if not is_inside_tree():
-		Engine.time_scale = 1.0
+		end_slow_motion()
 		return                   # 這一格剛換場景（過關前往下一關）：剩下的都不用做了
 	_poll_audio()
 	_tick_music(dt)
-	var want := 1.0
+	_update_wind_ui()
 	if Time.get_ticks_msec() < _slow_until and phase != Phase.PREPARE:
-		want = SLOWMO
-	if Engine.time_scale != want:
-		Engine.time_scale = want
+		begin_slow_motion(SLOWMO)
+	else:
+		end_slow_motion()
 
 func _exit_tree() -> void:
-	Engine.time_scale = 1.0
+	end_slow_motion()
 	if _audio_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_audio_task)   # 桌面版背景合成還沒做完：等它結束再離開
 		_audio_task = -1
@@ -2051,7 +2222,24 @@ func _level_visuals() -> void:
 				var inn := (fl as Node3D).get_node("Inner") as Node3D
 				o.scale = Vector3(k, k * (0.85 + 0.22 * sin(now * 13.0 + i)), k)
 				inn.scale = Vector3(k, k * (0.8 + 0.3 * sin(now * 17.0 + i * 2.0)), k)
-				((fl as Node3D).get_node("Glow") as OmniLight3D).light_energy = 1.6 + 0.8 * sin(now * 9.0 + i) * k
+				var glow := (fl as Node3D).get_node_or_null("Glow") as OmniLight3D
+				if glow:
+					glow.light_energy = 1.6 + 0.8 * sin(now * 9.0 + i) * k
+				# 有風：火焰往下風處倒
+				if wind_on:
+					var ax := Vector3.UP.cross(wind_dir)
+					(fl as Node3D).basis = Basis(ax.normalized(), 0.32) if ax.length() > 0.01 else Basis()
+	for d in decoys:
+		if d.life <= 0.0 or not d.sung:
+			continue
+		var rs := d.rings as Node3D
+		var k2: float = 1.0 - float(d.life) / CHIRP_TIME
+		for r in rs.get_child_count():
+			var u := fmod(k2 * 2.2 + r * 0.33, 1.0)
+			var ring := rs.get_child(r) as Node3D
+			ring.scale = Vector3.ONE * (0.4 + u * ATTRACT)
+			ring.position.y = 0.15 + u * 0.4
+			ring.visible = u < 0.95
 	for bt in butts:
 		# 越接近點著，紅點閃得越快
 		var hurry: float = 1.0 - clampf(bt.fuse / BUTT_FUSE, 0.0, 1.0)
@@ -2062,9 +2250,9 @@ func _level_visuals() -> void:
 			var w := fmod(now * 0.8 + bt.pos.x, 1.0)
 			wisp.position.y = 0.15 + w * 0.6
 			wisp.scale = Vector3.ONE * (0.6 + w)
-	for f in enemies:
-		var puff := f.node.find_child("CigarettePuff", true, false) as Node3D
-		if puff == null:
+	for f in _puffs:
+		var puff := _puffs[f] as Node3D
+		if puff == null or not is_instance_valid(puff):
 			continue
 		puff.visible = f.alive() and f.state == "smoke"
 		if puff.visible:
@@ -2328,7 +2516,7 @@ func _meter_line() -> String:
 	return "　".join(bits)
 
 func _prepare_hint() -> String:
-	return "假獵物引開人、引路點照放的順序走　Enter 開始　T 再看教學"
+	return "鳥叫讓人轉頭、引路點照放的順序走　Enter 開始　T 再看教學"
 
 func _win_line() -> String:
 	var lead := "人倒下了，樹還在。"
@@ -2367,23 +2555,41 @@ func _defeat_tip() -> String:
 	var tip := "用引路點讓家豪一次只打到一個人，不要讓他被包圍。"
 	match fail:
 		"hood":
-			tip = "狼外婆守著小紅帽，直接進門會被拍出來。先把假獵物放在木屋門口引開她，再用引路點帶家豪進屋。"
+			tip = "狼外婆守著小紅帽，直接進門會被拍出來。家豪走到門口時，在門口放鳥叫讓她轉頭，再用引路點帶家豪進屋。"
 		"bird":
 			match last_hurt_by:
 				"wolf":
-					tip = "家豪被狼外婆拍了 %d 次。先放假獵物在木屋門口把她引開，再讓家豪進屋。" % swats
+					tip = "家豪被狼外婆拍了 %d 次。家豪站到門口再放鳥叫，趁她轉頭的 2.5 秒進屋。" % swats
 				"chopper":
-					tip = "家豪被伐木工圍著打。用假獵物讓他們背對家豪，從背後偷襲；一次只對付一個。"
+					tip = "家豪被伐木工圍著打。用鳥叫讓他們轉頭、背對家豪，從背後偷襲；一次只對付一個。"
 				"smoker":
-					tip = "家豪被抽菸的人打倒了。別讓他一次碰到兩個人，先用假獵物引開一個。"
+					tip = "家豪被抽菸的人打倒了。別讓他一次碰到兩個人，先用鳥叫讓一個轉頭。"
 				_:
-					tip = "家豪撐不住了。用假獵物引開人，一次只讓他打一個。"
+					tip = "家豪撐不住了。用鳥叫讓人轉頭，一次只讓他打一個。"
 		"fire":
 			tip = "菸蒂幾秒後會點著附近的樹，火還會延燒。讓家豪走過去踩熄；倒下的樹幹能擋火。"
 		"trees":
-			tip = "假獵物能把伐木的人引離樹，但抽菸的人跑去看時會把菸丟在地上。從樹後面摸過去可以偷襲。"
+			tip = "鳥叫能讓伐木的人停手，但抽菸的人轉頭時會把菸丟在地上。從樹後面摸過去可以偷襲。"
 	tip += "\n按 R 重試，按 T 再看教學。"
 	var stars := _star_block(false)
 	if stars == "":
 		return tip
 	return tip + "\n" + stars
+
+## 風向牌：紙卡上一支箭頭（跟著鏡頭轉，朝上＝往畫面裡面吹）、下面寫幾秒後換風向
+class WindBadge extends Control:
+	const UIS := preload("res://scripts/ui/ui_style.gd")
+	var angle := 0.0
+	var left := 0.0
+	func _draw() -> void:
+		draw_style_box(UIS._box(UIS.PAPER, UIS.PAPER_EDGE, 10, 3), Rect2(Vector2.ZERO, size))
+		var font := get_theme_default_font()
+		draw_string(font, Vector2(12, 26), "風向", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, UIS.INK)
+		var c := Vector2(size.x - 32, 40)
+		var d := Vector2(sin(angle), -cos(angle))
+		var tip := c + d * 20.0
+		var tail := c - d * 20.0
+		draw_line(tail, tip, UIS.INK, 5.0, true)
+		var side := Vector2(-d.y, d.x)
+		draw_colored_polygon(PackedVector2Array([tip + d * 4.0, tip - d * 10.0 + side * 9.0, tip - d * 10.0 - side * 9.0]), Color("e0663f"))
+		draw_string(font, Vector2(12, 84), "%d 秒後換" % ceili(maxf(left, 0.0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(UIS.INK, 0.65))

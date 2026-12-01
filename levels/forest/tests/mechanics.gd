@@ -1,5 +1,5 @@
 extends SceneTree
-## 森林機制的自動檢查（不開視窗）：菸蒂、起火延燒、倒下的樹幹、視線、假獵物丟菸、外婆的籃子、引路點順序、可重演。
+## 森林機制的自動檢查（不開視窗）：菸蒂、起火延燒、倒下的樹幹、視線、鳥叫（轉頭 2.5 秒）、風、狼外婆、引路點順序、可重演。
 ## Godot --headless --path . --script res://levels/forest/tests/mechanics.gd
 const DT := 1.0 / 60.0
 const S1 := "res://levels/forest/stage_1/stage.tscn"
@@ -132,7 +132,7 @@ func _go() -> void:
 	bt.grove[ti].fall = 1.0
 	ok(bt.sees_bird(ch), "樹倒了就看得到")
 
-	print("== 假獵物讓抽菸的人把菸丟在地上")
+	print("== 鳥叫：轉頭看 2.5 秒，不走過去")
 	await load_stage(S2)
 	bt.reset()
 	bt.start()
@@ -141,9 +141,49 @@ func _go() -> void:
 	steps(12.0, func(): bt.bird.t = -9999.0)
 	ok(sm1.state == "smoke", "抽菸1 在抽菸")
 	var before: int = bt.butts.size()
-	bt.add_decoy(bt.ground(sm1.pos + Vector3(3.0, 0, -2.0)))
+	var stand: Vector3 = sm1.pos
+	var chirp_at: Vector3 = bt.ground(sm1.pos + Vector3(3.0, 0, -2.0))
+	bt.add_decoy(chirp_at)
 	steps(0.5, func(): bt.bird.t = -9999.0)
-	ok(ev("的菸掉在地上") >= 0.0 and bt.butts.size() > before, "去看假獵物時菸掉在地上")
+	ok(ev("轉頭看鳥叫") >= 0.0 and sm1.state == "lure", "抽菸1 轉頭看鳥叫（%s）" % sm1.state)
+	var facing := Vector3(sin(sm1.yaw), 0, cos(sm1.yaw))
+	var to_chirp: Vector3 = (chirp_at - sm1.pos)
+	to_chirp.y = 0.0
+	ok(facing.dot(to_chirp.normalized()) > 0.9, "臉朝著鳥叫")
+	ok(ev("的菸掉在地上") >= 0.0 and bt.butts.size() > before, "轉頭時菸掉在地上")
+	steps(1.5, func(): bt.bird.t = -9999.0)
+	ok(bt.flat_dist(sm1.pos, stand) < 0.3, "站在原地看，沒有走過去")
+	steps(1.0, func(): bt.bird.t = -9999.0)
+	ok(sm1.state != "lure", "2.5 秒後就回去做自己的事（%s）" % sm1.state)
+
+	print("== 風：火只往下風處燒")
+	ok(bt.wind_on, "煙圈有風")
+	bt.tree_cap = 99          # 等風換方向要十幾秒，別讓菸蒂燒到輸掉
+	var w0: Vector3 = bt.wind_dir
+	steps(bt.WIND_EVERY + 0.2, func(): bt.bird.t = -9999.0)
+	ok(bt.wind_dir.dot(w0) < 0.99, "風會換方向")
+	var bad := 0
+	var tries := 0
+	for i in bt.grove.size():
+		if not bt.grove[i].alive:
+			continue
+		var j: int = bt._spread_target(i)
+		if j < 0:
+			continue
+		tries += 1
+		var d: Vector3 = bt.grove[j].pos - bt.grove[i].pos
+		d.y = 0.0
+		if d.normalized().dot(bt.wind_dir) < bt.WIND_DOWN - 0.001:
+			bad += 1
+	ok(tries > 0 and bad == 0, "延燒的對象都在下風處（%d 棵試過）" % tries)
+	var lit := 0
+	for i in bt.grove.size():
+		if lit >= 5:
+			break
+		if bt.grove[i].alive:
+			bt._ignite_tree(i, "測試點火")
+			lit += 1
+	ok(bt._fire_lights() <= bt.MAX_FIRE_LIGHTS, "同時著火 5 棵，火光最多 %d 盞（網頁版點光源上限）" % bt.MAX_FIRE_LIGHTS)
 
 	print("== 水桶")
 	bt.reset()
@@ -181,28 +221,29 @@ func _go() -> void:
 	bt.reset()
 	ok(float(bt.grove[far_tree].wet) == 0.0 and bt.puddles.is_empty(), "重試後濕地清掉")
 
-	print("== 外婆的籃子")
+	print("== 門口的鳥叫：狼外婆轉頭 2.5 秒")
 	await load_stage(S3)
 	bt.reset()
 	bt.start()
 	park_bird()
 	bt.add_decoy(bt.ground(Vector3(9, 0, 9)))
-	ok(bt.baskets.is_empty(), "離木屋太遠的假獵物引不了狼外婆")
+	ok(bt.baskets.is_empty(), "離木屋太遠的鳥叫，狼外婆聽不到")
 	bt.reset()
 	bt.start()
 	park_bird()
 	var door: Vector3 = bt.escape_point
-	ok(bt.decoy_error(bt.ground(door)) == "", "門口可以放假獵物")
-	bt.add_decoy(bt.ground(door))
+	ok(bt.decoy_error(bt.ground(door)) == "", "門口可以放鳥叫")
 	var wolf = who("狼外婆")
-	steps(6.0, func(): bt.bird.t = -9999.0)
-	ok(wolf.state == "sniff", "狼外婆走去聞籃子")
+	var wolf_home: Vector3 = wolf.pos
+	bt.add_decoy(bt.ground(door))
+	steps(0.3, func(): bt.bird.t = -9999.0)
+	ok(wolf.state == "sniff" and not bt._wolf_guarding(), "狼外婆轉頭，沒在看著小紅帽")
 	var d0: float = bt.dinner
 	steps(1.0, func(): bt.bird.t = -9999.0)
-	ok(is_equal_approx(bt.dinner, d0), "聞的時候小紅帽計時停下來")
-	bt.bird.pos = bt.ground(bt.escape_point + Vector3(5.0, 0, 3.0))      # 家豪走近木屋，假獵物才開始算時間
-	steps(bt.BASKET_LIFE + 1.0, func(): bt.bird.t = -9999.0)
-	ok(wolf.state != "sniff" and bt.dinner > d0, "籃子沒味道了，狼外婆回去、計時繼續")
+	ok(is_equal_approx(bt.dinner, d0), "她轉頭的時候小紅帽計時停下來")
+	ok(bt.flat_dist(wolf.pos, wolf_home) < 0.3, "狼外婆站在原地轉頭，沒走過去")
+	steps(1.5, func(): bt.bird.t = -9999.0)
+	ok(bt._wolf_guarding() and bt.dinner > d0, "2.5 秒後又看著小紅帽、計時繼續")
 
 	print("== 狼外婆守著小紅帽")
 	bt.reset()
@@ -220,17 +261,22 @@ func _go() -> void:
 	ok(thrown[0] and bt.bird.hp < hp0, "家豪被拍出門外、扣血（剩 %.0f）" % bt.bird.hp)
 	ok(ev("拍出門外") >= 0.0, "記錄寫了狼外婆出手")
 
-	print("== 籃子引開狼外婆才救得到")
+	print("== 鳥叫的 2.5 秒內進屋才救得到")
 	bt.reset()
 	bt.start()
 	park_bird()
 	bt.add_decoy(bt.ground(bt.escape_point + Vector3(1.4, 0, -0.4)))
-	steps(4.0, func(): bt.bird.t = -9999.0)
-	ok(not bt._wolf_guarding(), "狼外婆去聞籃子，沒在看著")
+	steps(3.0, func(): bt.bird.t = -9999.0)
+	ok(bt._wolf_guarding(), "鳥叫過了才進門：狼外婆又看著了")
+	bt.reset()
+	bt.start()
+	park_bird()
+	bt.add_decoy(bt.ground(bt.escape_point + Vector3(1.4, 0, -0.4)))
+	steps(0.5, func(): bt.bird.t = -9999.0)
 	bt.bird.pos = bt.ground(bt.escape_point + Vector3(-0.6, 0, -1.4))
 	bt.bird.set_state("charge")
 	steps(0.5)
-	ok(bt.hood_saved, "趁狼外婆在聞籃子，家豪進屋救出小紅帽")
+	ok(bt.hood_saved, "趁狼外婆轉頭，家豪進屋救出小紅帽")
 
 	print("== 家豪不會自己跑進木屋")
 	bt.reset()

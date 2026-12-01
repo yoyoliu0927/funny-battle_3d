@@ -1,6 +1,7 @@
 extends "res://levels/forest/forest_battle.gd"
 ## 第二小關「煙圈」：三個抽菸的人各彈菸蒂，菸蒂幾秒後點著附近的樹，火還會延燒。
 ## 新道具：水桶。準備階段先把抽菸的人旁邊淋濕（點不著），開打後留幾桶救火。
+## 有風：每 14 秒換一次方向，火只往下風處延燒、燒得比較遠——水桶要潑在「火會燒過去的地方」。
 ## 輸：砍倒加燒掉超過 6 棵樹，或家豪倒下。
 
 const DecoyItem := preload("res://levels/forest/items/decoy_item.gd")
@@ -14,6 +15,9 @@ func _tree_cap() -> int:
 	return 6
 
 func _want_smoke() -> bool:
+	return true
+
+func _want_wind() -> bool:
 	return true
 
 ## 這裡的人菸癮大：每 4.5 秒一根
@@ -64,6 +68,8 @@ func _tutorial_steps() -> Array:
 			"help_after": 12.0, "help_say": "準心對到抽菸的人旁邊的地面，再按左鍵。"},
 		{"pic": ["icon:bucket", "to", "ok"], "say": "開打後水桶會補滿。\n樹著火了就潑水——水一到火就熄，樹也救得回來。",
 			"spot": ["slot:2"], "r": 1.0},
+		{"pic": ["icon:flame", "to", "icon:tree"], "say": "今天有風！左邊的牌子是風向，每 14 秒換一次。\n火只會往下風處燒，而且燒得比較遠——水桶潑在火要燒過去的那一邊。"},
+		{"pic": ["icon:chirp", "to", "who:抽菸1", "no"], "say": "鳥叫一樣能讓人轉頭、讓家豪偷襲；\n可是抽菸的人一轉頭，手上的菸就會掉在地上。"},
 		{"pic": ["key:Enter"], "say": "準備好了就按 Enter 開打！",
 			"spot": ["start"], "wait": "start"},
 	]

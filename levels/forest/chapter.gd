@@ -10,7 +10,7 @@ const DESC := "別讓森林被砍光、燒光：伐木場、煙圈、狼外婆�
 const MAP_SCRIPT := "res://levels/forest/map_isles.gd"
 const STARS_SCRIPT := "res://levels/forest/forest_battle.gd"
 const STAGES := [
-	{"title": "伐木場", "desc": "兩個伐木工一直砍樹：用引路點帶家豪去打人，用假獵物把伐木工引開，從樹後面偷襲。砍倒超過 5 棵就輸。", "scene": "stage_1/stage.tscn"},
-	{"title": "煙圈", "desc": "抽菸的人彈的菸蒂會點著樹、火會延燒。新道具水桶：先淋濕、再救火。燒掉加砍倒超過 6 棵就輸。", "scene": "stage_2/stage.tscn"},
-	{"title": "狼外婆的木屋", "desc": "狼外婆守著小紅帽：先把假獵物放在門口引開她，再把家豪送進木屋。天色會越來越暗，前兩關的招數全部要用上。", "scene": "stage_3/stage.tscn"},
+	{"title": "伐木場", "desc": "兩個伐木工一直砍樹：用引路點帶家豪去打人，用鳥叫讓伐木工轉頭，從樹後面偷襲。砍倒超過 5 棵就輸。", "scene": "stage_1/stage.tscn"},
+	{"title": "煙圈", "desc": "抽菸的人彈的菸蒂會點著樹、火會延燒。今天有風，火只往下風處燒。新道具水桶：先淋濕、再救火。燒掉加砍倒超過 6 棵就輸。", "scene": "stage_2/stage.tscn"},
+	{"title": "狼外婆的木屋", "desc": "狼外婆守著小紅帽：家豪到門口時用鳥叫讓她轉頭，再把家豪送進木屋。天色會越來越暗，前兩關的招數全部要用上。", "scene": "stage_3/stage.tscn"},
 ]

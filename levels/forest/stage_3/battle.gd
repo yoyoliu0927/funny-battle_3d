@@ -1,7 +1,7 @@
 extends "res://levels/forest/forest_battle.gd"
 ## 第三小關「狼外婆的木屋」：把家豪送進木屋、救出小紅帽。
-## 前兩關學的全部用上：引路點帶路、假獵物引開伐木工、水桶救火；新的是狼外婆——
-## 狼外婆守著小紅帽，家豪直接進門會被拍出來，要先把假獵物放在門口引開她。
+## 前兩關學的全部用上：引路點帶路、鳥叫讓人轉頭、水桶救火；新的是狼外婆——
+## 狼外婆守著小紅帽，家豪直接進門會被拍出來。家豪站到門口時，在門口放鳥叫：她轉頭的 2.5 秒裡家豪溜進去救人。
 ## 天色會隨著小紅帽的計時慢慢變暗（傍晚→天黑）。
 ## 輸：小紅帽的計時走完、砍倒加燒掉超過 6 棵樹、或家豪倒下。
 
@@ -61,13 +61,9 @@ func _tutorial_steps() -> Array:
 			"spot": [Vector3(0, 1.2, 0.5)], "r": 3.6, "look": Vector3(0, 0, 2.0)},
 		{"pic": ["who:狼外婆", "to", "no"], "say": "狼外婆守著小紅帽。\n家豪直接進門會被拍出來！",
 			"spot": [wolf_at], "r": 1.6, "look": wolf_at},
-		{"pic": ["key:1", "to", "icon:decoy"], "say": "按 1 拿起假獵物。",
-			"spot": ["slot:0"], "wait": func(): return tut_selected("decoy"),
-			"help_after": 8.0, "help_say": "按鍵盤上的 1，或用滑鼠滾輪換到兔子。"},
-		{"pic": ["icon:decoy", "to", "who:狼外婆"], "say": "把假獵物放在木屋門口。狼外婆去聞的時候，\n家豪才救得到人。",
-			"spot": [door, wolf_at], "r": 1.5, "look": door,
-			"wait": func(): return not baskets.is_empty(),
-			"help_after": 12.0, "help_say": "假獵物要放在木屋裡面或門口。圈圈變紅就是放不了。"},
+		{"pic": ["icon:chirp", "to", "who:狼外婆"], "say": "家豪走到門口時，在門口放鳥叫：\n狼外婆會轉頭看 2.5 秒，家豪就趁這時候溜進去救人！",
+			"spot": [door, wolf_at], "r": 1.5, "look": door},
+		{"pic": ["hero", "to", "icon:chirp"], "say": "太早放沒用——2.5 秒一下子就過了。\n準備階段放的鳥叫，開打那一刻就叫完了。"},
 		{"pic": ["key:2", "to", "icon:guide"], "say": "按 2 拿起引路點，插在木屋門口。\n家豪不會自己進屋，要靠旗子帶他去。",
 			"spot": [door], "r": 1.5, "look": door,
 			"wait": _tut_guide_at_door,

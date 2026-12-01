@@ -11,6 +11,7 @@ const INK := Color(0.16, 0.1, 0.06)
 ## id → [建模型的函式名, 鏡頭水平角度（從 +Z 往 +X 轉）, 俯角, 描邊粗細]
 const SHOTS := {
 	"decoy": ["decoy", 0.75, 0.32, 7],
+	"chirp": ["chirp", 0.7, 0.22, 7],
 	"guide": ["guide", 1.25, 0.18, 7],
 	"basket": ["basket", 0.5, 0.42, 7],
 	"tree": ["tree", 0.6, 0.25, 6],
@@ -67,6 +68,7 @@ func _shoot(id: String, cfg: Array) -> void:
 	holder.add_child(model)
 	match String(cfg[0]):
 		"decoy": Models.decoy(model)
+		"chirp": Models.chirp(model)
 		"guide": Models.guide(model)
 		"basket": Models.basket(model)
 		"tree": Models.tree(model)
