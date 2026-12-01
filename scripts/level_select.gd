@@ -384,6 +384,8 @@ func _ready() -> void:
 				_batch_isle(worlds[e])
 		else:
 			_batch_hub_decor(worlds[e].root)
+			if WebPerf.level(get_tree()) >= 2:
+				_batch_hub_proxy(worlds[e])
 		await _breathe(e + 1, steps)
 	_hub_build = false
 	_free.map = self
@@ -1102,9 +1104,170 @@ func _batch_isle(w: Dictionary) -> void:
 ## 所以每個替身各自算，不能整張地圖用同一個距離
 func _proxy_ranges() -> void:
 	var cam := _map_center + _map_cam
+	var early := WebPerf.level(get_tree()) >= 2
 	for p in _far_proxies:
+		if not is_instance_valid(p):
+			continue
 		var mi := p as MeshInstance3D
-		mi.visibility_range_begin = cam.distance_to((mi.global_transform * mi.get_aabb()).get_center()) * 0.85
+		var d := cam.distance_to((mi.global_transform * mi.get_aabb()).get_center()) * 0.85
+		mi.visibility_range_begin = minf(d, LOW_PROXY) if early and not mi in _hub_proxies else d
+
+## 畫質「中」「低」：主題島離鏡頭超過這麼遠就換成替身（平常要拉遠到世界地圖才換；「高」以上照原本）。
+## 從農莊看海對面的主題島，原本每一盞燈籠、每顆石頭、每棵樹都各畫一次（幾百次）；換成替身只剩幾十次，看起來一樣
+const LOW_PROXY := 60.0
+
+## 畫質「中」「低」：主島農莊也做一份遠景替身，拉遠到世界地圖時換上（主題島本來就有，見 _batch_isle）。
+## 只收不會動的擺設；有腳本的（母雞、戳戳樂、DJ 台、釣魚、居民…）、圓墊、地標、旗子不收，照原本的畫。
+## 走在農莊上（鏡頭近）一律畫原本的零件，戳、變透明都照舊。不放進 _keep_isles：主島每次回地圖都重蓋，替身也跟著重做
+var _hub_proxies: Array = []
+func _batch_hub_proxy(w: Dictionary) -> void:
+	if not _hub_proxies.is_empty() or w.get("root") == null:
+		return
+	var skip := {}
+	for n in (w.get("pad_nodes", []) as Array) + (w.get("marks", []) as Array) + _small:
+		skip[n] = true
+	for fl in _flags:
+		skip[fl.node] = true
+	for n in [_hero, _boat, _pier_boat, _title, _ring]:
+		if n != null:
+			skip[n] = true
+	var root: Node3D = w.root
+	var loose: Array = []
+	for c in root.get_children():
+		if c is Node3D:
+			loose.append(c)
+	_hub_proxies = StaticBatch.proxy(root, loose, 200.0, true, skip)
+	_far_proxies.append_array(_hub_proxies)
+
+## 效能：畫質「低」時，遠處的小擺設不畫。
+## 內顯（Intel Iris Xe 這類）跑網頁版的瓶頸是「畫幾個東西」：每畫一個東西引擎要對顯示卡下二十幾個指令，
+## 網頁版每個指令都要經過 WebGL、再被瀏覽器轉成 Direct3D，比電腦版慢很多；「低」原本只關影子、光暈、降解析度，
+## 東西的數量沒變（農莊、世界地圖每一格還是一千四、五百次、約三萬個指令，同學的 Iris Xe 只有 10 FPS 左右）。
+## 所以「低」時，主島上比 LOW_SMALL 公尺小的東西（南瓜、箱子、矮樹叢、遠處的雞和居民、小樹…）離鏡頭超過 LOW_DIST 公尺就不畫；
+## 主題島只藏比 LOW_TINY 小的（世界地圖上整座主題島都在遠處，樹和房子要留著，不然島會變光禿禿的）；
+## 主島上 LOW_TINY～LOW_SMALL 的（樹、小屋）拉遠到世界地圖時也放回來（不然地圖上自己的農莊光禿禿的）。
+## 農莊、世界地圖大約少一半。家豪、船、標題畫面、光圈、站點圓墊、地標、旗子、雲、字、粒子不動；遠景替身本來就只在遠處出現，也不動。
+## 家豪身邊（鏡頭附近）的東西照樣畫，可以戳、可以互動。之後才出現的東西（後來才蓋的島、長出來的作物）進場時也會套用。
+## 畫質調回來就還原。只改「看得見的距離」，著色器不用換、不用重編。
+const LOW_SMALL := 4.0          # 主島：比這個小（最長邊，公尺）才算「小擺設」
+const LOW_TINY := 1.2           # 主題島：比這個小才藏
+const LOW_DIST := 32.0          # 離鏡頭超過這麼遠就不畫
+var _low_cull := false          # 現在有沒有套用
+var _low_cull_t := 0.0          # 多久再看一次畫質
+var _low_saved := {}            # 被改過的節點 -> 原本的 visibility_range_end
+var _low_new: Array = []        # 套用中才進場的東西（下一格再看：剛進場時網格、位置可能還沒設好）
+var _low_mid: Array = []        # 主島上中等大小的（只在島上視角藏，世界地圖放回來）
+var _low_map_view := false      # 現在是不是世界地圖（拉遠）視角
+
+var _proxy_level := -1          # 上次照哪一級畫質設替身的切換距離
+
+func _low_detail_tick(dt: float) -> void:
+	if _low_cull:
+		_low_flush()
+		var mv := _zoom > 0.5
+		if mv != _low_map_view:
+			_low_map_view = mv
+			for n in _low_mid:
+				if is_instance_valid(n) and _low_saved.has(n):
+					(n as GeometryInstance3D).visibility_range_end = float(_low_saved[n]) if mv else LOW_DIST
+	_low_cull_t -= dt
+	if _low_cull_t > 0.0:
+		return
+	_low_cull_t = 1.0
+	var lv := WebPerf.level(get_tree())
+	if (lv >= 2) != (_proxy_level >= 2):
+		_proxy_level = lv
+		if lv >= 2:
+			for e in worlds.size():
+				if _is_hub(e):
+					_batch_hub_proxy(worlds[e])
+		_proxy_ranges()              # 中、低：主題島的替身早一點換上（LOW_PROXY）
+	_proxy_level = lv
+	var want: bool = lv >= 3
+	if want == _low_cull:
+		return
+	_low_cull = want
+	if want:
+		_low_apply(self)
+		get_tree().node_added.connect(_low_on_added)
+	else:
+		get_tree().node_added.disconnect(_low_on_added)
+		_low_new.clear()
+		_low_mid.clear()
+		for n in _low_saved:
+			if is_instance_valid(n):
+				(n as GeometryInstance3D).visibility_range_end = float(_low_saved[n])
+		_low_saved.clear()
+
+func _low_on_added(n: Node) -> void:
+	if n is GeometryInstance3D and is_ancestor_of(n):
+		_low_new.append(n)
+
+## 套用中才進場的東西：每一格看一次
+func _low_flush() -> void:
+	if _low_new.is_empty():
+		return
+	var keep := _low_keep_set()
+	var themes := _low_theme_roots()
+	for n in _low_new:
+		if is_instance_valid(n) and (n as Node).is_inside_tree():
+			_low_one(n as GeometryInstance3D, keep, themes)
+	_low_new.clear()
+
+## 把 root 底下的小東西設成遠處不畫（_low_cull 開著時，之後才蓋好的島也會叫這個）
+func _low_apply(root: Node) -> void:
+	var keep := _low_keep_set()
+	var themes := _low_theme_roots()
+	for g in root.find_children("*", "GeometryInstance3D", true, false):
+		_low_one(g as GeometryInstance3D, keep, themes)
+
+## 一定要畫的：家豪、船、標題畫面、站點圓墊、地標、旗子、雲（它們底下的東西也算）
+func _low_keep_set() -> Dictionary:
+	var keep := {}
+	for w in worlds:
+		for n in (w.get("pad_nodes", []) as Array) + (w.get("marks", []) as Array):
+			keep[n] = true
+	for n in _small:
+		keep[n] = true             # 只在島上視角顯示的小東西（柵欄）：自己管顯示
+	for fl in _flags:
+		keep[fl.node] = true
+	for cl in _clouds:
+		keep[cl.node] = true
+	for n in [_hero, _boat, _pier_boat, _title, _ring]:
+		if n != null:
+			keep[n] = true
+	return keep
+
+## 主題島的根節點（這些底下只藏很小的東西）
+func _low_theme_roots() -> Array:
+	var out: Array = []
+	for e in worlds.size():
+		if not _is_hub(e) and worlds[e].get("root") != null:
+			out.append(worlds[e].root)
+	return out
+
+func _low_one(gi: GeometryInstance3D, keep: Dictionary, themes: Array) -> void:
+	if gi is Label3D or gi is Sprite3D or gi is GPUParticles3D or gi is CPUParticles3D or _low_saved.has(gi):
+		return
+	if gi.visibility_range_begin > 0.0 or (gi.visibility_range_end > 0.0 and gi.visibility_range_end <= LOW_DIST):
+		return
+	var box := gi.global_transform * gi.get_aabb()
+	var size := maxf(box.size.x, maxf(box.size.y, box.size.z))
+	if size >= LOW_SMALL:
+		return
+	var p: Node = gi
+	while p != null and p != self:
+		if keep.has(p):
+			return
+		if p in themes and size >= LOW_TINY:
+			return
+		p = p.get_parent()
+	_low_saved[gi] = gi.visibility_range_end
+	if size >= LOW_TINY:
+		_low_mid.append(gi)
+		if _low_map_view:
+			return                 # 世界地圖上先照原本的畫，回到島上視角才藏
+	gi.visibility_range_end = LOW_DIST
 
 ## 網頁版：合併要用的模型網格先一口氣全部讀好（StaticBatch.source 會留著）。網頁版讀網格要從顯示卡讀回來，
 ## 每次都要等顯示卡把排著的事做完；邊讀邊做新網格（上傳）的話，每讀一次都要等上一個上傳完。全部先讀完，中間沒有新的事，等得最少
@@ -1283,6 +1446,8 @@ func _isle_build_step() -> void:
 		2:
 			_batch_isle(worlds[e])
 			_proxy_ranges()
+			if _low_cull:
+				_low_apply(worlds[e].root)
 			worlds[e].keep_key = _isle_key
 			_isle_todo.pop_front()
 	_isle_phase = (_isle_phase + 1) % 3
@@ -4724,6 +4889,7 @@ func _step(d: int) -> void:
 		walk_to(stage_sel + d)
 
 func _process(dt: float) -> void:
+	_low_detail_tick(dt)
 	if _spawn_home != 0 and not entries.is_empty():
 		var at_home := String(_st_now().get("kind", "")) == "home"
 		if _spawn_home < 0:

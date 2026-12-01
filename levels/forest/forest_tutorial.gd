@@ -18,6 +18,7 @@ extends CanvasLayer
 signal finished
 
 const UISkin := preload("res://scripts/ui/ui_style.gd")
+const WebPerf := preload("res://scripts/web_perf.gd")   # 畫質等級（中、低時即時特寫少更新幾次，見 _slow_live）
 const Models := preload("res://levels/forest/items/models.gd")
 const ICON := 96.0
 const LIVE_PX := 192
@@ -309,7 +310,23 @@ func _live(at: Callable, dist: float) -> Texture2D:
 	add_child(vp)
 	_lives.append({"vp": vp, "cam": cam, "at": at, "dist": dist})
 	_aim_live(_lives.back())
+	_slow_live(vp)
 	return vp.get_texture()
+
+## 畫質「中」「低」：即時特寫一秒只更新 LIVE_SLOW_HZ 次、不開反鋸齒。
+## 每一格都更新的話，等於整個場景多畫一次（教學卡開著的時候繪製次數翻倍，內顯的電腦就卡）；「高」以上照原本每一格更新
+const LIVE_SLOW_HZ := 8.0
+func _slow_live(vp: SubViewport) -> void:
+	if WebPerf.level(get_tree()) < 2:
+		return
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var t := Timer.new()
+	t.wait_time = 1.0 / LIVE_SLOW_HZ
+	t.autostart = true
+	t.process_mode = Node.PROCESS_MODE_ALWAYS
+	t.timeout.connect(func() -> void: vp.render_target_update_mode = SubViewport.UPDATE_ONCE)
+	vp.add_child(t)
 
 func _aim_live(e: Dictionary) -> void:
 	var p: Vector3 = (e.at as Callable).call()

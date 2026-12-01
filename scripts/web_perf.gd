@@ -36,6 +36,8 @@ extends Node
 ## 5. 預熱（所有平台，無頭模式除外）：換場景時把「這個場景之後才會出現的材質」先畫一次，見下面「5. 預熱」那一段。
 ##    開機那一次，網頁的載入畫面等預熱做完才收（標題畫面一出來就是順的）。
 ## 6. 網頁版：開機時把「整個遊戲的著色器清單」交給網頁，讓瀏覽器在背景平行先編好，見下面「6. 著色器清單」那一段。
+## 7. 按 F4：畫面左上角顯示效能數字（FPS、最慢一格、繪製次數、畫質、顯示卡），給測試的人截圖回報，再按一次收起來。
+##    其他腳本想看現在的畫質等級：WebPerf.level(get_tree())（0 最高～3 低；還沒裝好當作「高」）。
 ##
 ## 測試用參數（放在 `--` 後面）：--perf-web（桌面版也套用網頁版的設定）、--perf-keep=0（不留著色器）、--perf-warm=0（不預熱）、
 ##   --perf-low=0／1／2／3（直接用這一級畫質：0 最高、1 高、2 中、3 低，不自動調、不存檔）、--perf-pack=0（不交著色器清單）
@@ -180,6 +182,11 @@ func hold_watch() -> void:
 	_settle = maxf(_settle, SETTLE)
 	_reset_watch()
 
+## 現在的畫質等級（0 最高、1 高、2 中、3 低）。還沒裝好當作「高」
+static func level(tree: SceneTree) -> int:
+	var wp = find(tree)
+	return int(wp.low) if wp != null else 1
+
 ## 找到裝好的那一個（還沒裝好是 null）
 static func find(tree: SceneTree) -> Node:
 	if tree == null:
@@ -228,6 +235,7 @@ func _process(_dt: float) -> void:
 			_want_shaders(cur.scene_file_path)
 	_warm_tick()
 	_shell_tick(dt)
+	_stats_tick(dt)
 	if _settle > 0.0:
 		_settle -= dt
 		if _settle <= 0.0:
@@ -574,6 +582,77 @@ func _send_shader_pack() -> void:
 func _want_shaders(scene_path: String) -> void:
 	if _pack_sent and scene_path != "":
 		JavaScriptBridge.eval("window.fbShaders && window.fbShaders.want(%s)" % JSON.stringify(scene_path), true)
+
+# ---------------------------------------------------------------- 7. 效能數字（F4）
+#
+# 給測試的人回報用：同一台電腦，哪個畫面卡、卡到多少、那時候畫了幾次、畫質是哪一級、瀏覽器用的是哪張顯示卡。
+# 一秒更新兩次；收起來的時候什麼都不做。F1～F3 要塞關卡拿去跳關了，瀏覽器也不用 F4。
+
+const STATS_KEY := KEY_F4
+var _stats: CanvasLayer = null
+var _stats_label: Label = null
+var _stats_t := 0.0
+var _stats_dts := PackedFloat32Array()
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == STATS_KEY:
+		_stats_toggle()
+		get_viewport().set_input_as_handled()
+
+func _stats_toggle() -> void:
+	if _stats != null:
+		_stats.queue_free()
+		_stats = null
+		_stats_label = null
+		_stats_dts.clear()
+		return
+	_stats = CanvasLayer.new()
+	_stats.layer = 250
+	add_child(_stats)
+	var bg := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0.62)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	bg.add_theme_stylebox_override("panel", sb)
+	bg.position = Vector2(8, 8)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stats.add_child(bg)
+	_stats_label = Label.new()
+	_stats_label.add_theme_font_size_override("font_size", 15)
+	_stats_label.add_theme_color_override("font_color", Color(1, 1, 0.92))
+	_stats_label.text = "量測中…"
+	bg.add_child(_stats_label)
+	_stats_t = 0.0
+
+func _stats_tick(dt: float) -> void:
+	if _stats_label == null:
+		return
+	_stats_dts.append(dt)
+	if _stats_dts.size() > 120:
+		_stats_dts.remove_at(0)
+	_stats_t -= dt
+	if _stats_t > 0.0:
+		return
+	_stats_t = 0.5
+	var a := _stats_dts.duplicate()
+	a.sort()
+	var med := a[a.size() / 2] if a.size() > 0 else 0.0
+	var worst := a[a.size() - 1] if a.size() > 0 else 0.0
+	var vp := get_tree().root
+	var sz := vp.get_visible_rect().size
+	var cs := get_tree().current_scene
+	_stats_label.text = "FPS %d（最慢一格 %d ms）\n繪製 %d 次・物件 %d・三角形 %dk\n畫質 %s・3D 解析度 %d%%・畫面 %d×%d（縮放 %.2f）\n顯示卡 %s\n%s" % [
+		roundi(1.0 / maxf(med, 0.0001)), roundi(worst * 1000.0),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)) / 1000,
+		quality_label(), roundi(vp.scaling_3d_scale * 100.0), int(sz.x), int(sz.y), DisplayServer.screen_get_scale(),
+		gpu_name if gpu_name != "" else "?",
+		cs.scene_file_path.trim_prefix("res://").trim_prefix("levels/").trim_prefix("scenes/").trim_suffix(".tscn").trim_suffix("/stage") if cs != null else ""]
 
 # ---------------------------------------------------------------- 2～3. 照畫質調整解析度、影子、光暈、反鋸齒
 
