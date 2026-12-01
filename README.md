@@ -1,6 +1,7 @@
 <div align="center">
 
-<img src="readme_images/title.jpg" alt="天選之雞｜家豪的大冒險 標題畫面" width="760">
+<a href="readme_images/promo.mp4"><img src="readme_images/promo.gif" alt="宣傳短片：丟一片香蕉皮，工人就滑進冰洞" width="720"></a><br>
+<sub>▶ 點圖看 30 秒完整宣傳短片（有聲音）</sub>
 
 # 天選之雞｜家豪的大冒險
 ### God Chose Chicken
@@ -206,7 +207,7 @@ shaders/             共用的卡通著色器
 assets/              共用素材：字型、音樂、農場與自然模型、貼圖
 tools/               冒煙測試、錄製教學與著色器預熱檔、新增大關的腳本
 docs/                世界觀與開發守則
-readme_images/       README 用的截圖（有 .gdignore，Godot 不會匯入）
+readme_images/       README 用的截圖和宣傳短片（有 .gdignore，Godot 不會匯入）
 ```
 
 這個專案由四個人分頭做五個大關，所以**共用的程式和素材（`scripts/`、`scenes/`、`shaders/`、`assets/`、`tools/`）盡量不動，各自只改自己的 `levels/<名字>/`**。
@@ -268,7 +269,7 @@ readme_images/       README 用的截圖（有 .gdignore，Godot 不會匯入）
 
 ### 音樂
 
-- **〈Porch Swing Days - faster〉**，Kevin MacLeod（[incompetech.com](https://incompetech.com)）：主島農莊、世界地圖、主題島的背景音樂。
+- **〈Porch Swing Days - faster〉**，Kevin MacLeod（[incompetech.com](https://incompetech.com)）：主島農莊、世界地圖、主題島的背景音樂，宣傳短片也用這首。
   Licensed under Creative Commons: By Attribution 4.0 License — <http://creativecommons.org/licenses/by/4.0/>
   （檔案已轉成 Ogg Vorbis、剪掉結尾靜音並設成循環）
 - **〈First Light Particles〉**，Yoiyami（[OpenGameArt](https://opengameart.org/node/182244)），CC0：標題畫面的音樂。
@@ -305,6 +306,7 @@ readme_images/       README 用的截圖（有 .gdignore，Godot 不會匯入）
 - **著色器**：卡通著色、冰面、海面、雲、水墨遠山等。
 - **介面**：道具圖示（用遊戲內的道具模型拍出來）、手帳風格的介面、標題與選關畫面。
 - **劇情與關卡設計**：全部自己設計。
+- **宣傳短片**：用遊戲裡錄下來的真實畫面，加上手帳風格的動畫剪成（30 秒）。README 裡的版本是壓縮過的 960×540、30 fps。
 
 ### AI 使用聲明
 
