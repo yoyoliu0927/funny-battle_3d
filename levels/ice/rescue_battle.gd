@@ -1930,32 +1930,113 @@ func make_slip(f: Fighter, what := "香蕉皮") -> void:
 		# 特寫跟著滑的人走（近、低），鏡頭在靠玩家的那一側
 		if camera and side.dot(camera.global_position - f.pos) < 0.0:
 			side = -side
-		# 家豪剛好在鏡頭這一側（會擋在鏡頭前面、被畫面邊切一半）：換到另一側拍
-		var near_a := 99.0
-		var near_b := 99.0
-		for k in 3:
-			var at: Vector3 = f.pos.lerp(end_p, k * 0.5) + dir * 1.2
-			near_a = minf(near_a, flat_dist(at + side * 5.2, bird.pos))
-			near_b = minf(near_b, flat_dist(at - side * 5.2, bird.pos))
-		var lift := 0.0
+		# 挑機位：這一側 → 另一側，先正對、再左右偏 20°、40°，都不行再拉高一點。挑第一個
+		#   沒被樹、籠子、冰晶擋住，家豪不在鏡頭旁邊（會擋在鏡頭前面、被畫面邊切一半），接下來這幾秒也不會有人走到鏡頭前面的。
+		# 找不到就放寬擺設的判定（在畫面邊上沒關係）；每個角度都會被人擋到一陣子（例如滑過站著的守衛旁邊），
+		# 就挑被擋最短的那個；連擺設都過不了才用正對這一側。
 		var t0: Vector3 = f.pos + dir * 0.9 + Vector3(0, 1.2, 0)
 		var t1: Vector3 = end_p + dir * 0.9 + Vector3(0, 1.2, 0)
-		for opt in [[1.0, 0.0, near_a], [-1.0, 0.0, near_b], [1.0, 1.8, 99.0], [-1.0, 1.8, 99.0]]:
-			# 這一側 → 另一側 → 這一側拉高 → 另一側拉高：挑第一個沒被樹、籠子、冰晶擋住，家豪也不在鏡頭前面的
-			var off_t: Vector3 = side * 5.2 * float(opt[0]) + Vector3(0, 2.3 + float(opt[1]), 0) + dir * 1.2
-			if float(opt[2]) < 4.6 or _blocked(t0 + off_t, t0, true) or _blocked(t1 + off_t, t1, true):
-				continue
-			side = side * float(opt[0])
-			lift = float(opt[1])
-			break
+		var dur := minf(span / SLIDE_SPEED + 1.0, 2.6)
+		var track: Array = _slip_track(f, pr)
+		var cands: Array = []
+		for lift in [0.0, 1.8]:
+			for a in [0.0, 0.35, -0.35, 0.7, -0.7]:
+				for sgn in [1.0, -1.0]:
+					cands.append([(side * 5.2 * float(sgn) + dir * 1.2).rotated(Vector3.UP, float(a)) + Vector3(0, 2.3 + float(lift), 0), float(lift) > 0.0])
+		var pick: Vector3 = cands[0][0]
+		var least := 1 << 30           # 目前找到被人擋最短的（幾個取樣點被擋）
+		for soft in [false, true]:
+			for c in cands:
+				var off_t: Vector3 = c[0]
+				if not c[1]:          # 拉高的鏡頭從家豪頭上越過去，不怕他在旁邊
+					var near := 99.0
+					for k in 3:
+						near = minf(near, flat_dist(f.pos.lerp(end_p, k * 0.5) + Vector3(off_t.x, 0, off_t.z), bird.pos))
+					if near < 4.6:
+						continue
+				_soft_cam = soft
+				var bad := _blocked(t0 + off_t, t0, true) or _blocked(t1 + off_t, t1, true)
+				_soft_cam = false
+				if bad:
+					continue
+				var hid := _slip_cam_hidden(f, track, dir, off_t, dur)
+				if hid < least:
+					least = hid
+					pick = off_t
+				if hid == 0:
+					break
+			if least == 0:
+				break         # 已經有整段都拍得清楚的：不用放寬（一樣短的時候，嚴格那一輪先找到的優先）
 		# 他是腳朝前滑：鏡頭在側面偏前一點，拍得到嚇壞的臉和亂揮的手
-		_follow_off = side * 5.2 + Vector3(0, 2.3 + lift, 0) + dir * 1.2
-		_cut_to(f.pos + dir * 0.9 + Vector3(0, 1.2, 0), _follow_off, minf(span / SLIDE_SPEED + 1.0, 2.6))
+		_follow_off = pick
+		_cut_to(t0, _follow_off, dur)
 		_follow = f
 		_slowmo_until = Time.get_ticks_msec() + 300
 		return
 	toast("跌倒了…（雪地上不會滑）", 1.0)
 	super(f, what)
+
+const SLIP_CAM_NEAR := 3.6     # 滑倒特寫：別人的頭離鏡頭比這個近、又在畫面裡，就算擋住（大頭會佔掉半個畫面）
+
+## 滑的人接下來的路：滑行預測的第一段（穿過畫門的話只取門前那段，出了門鏡頭本來就要跟過去）
+func _slip_track(f: Fighter, pr: Array) -> Array:
+	if pr.is_empty():
+		return [f.pos]
+	var one: Dictionary = pr[0]
+	if one.has("segs"):
+		return (one.segs as Array)[0]
+	return one.get("pts", [f.pos])
+
+## 滑倒特寫的機位 off 會被人擋住多久。切過去之後鏡頭會跟著滑的人走 dur 秒：
+## 照別人的紅線和速度預測他們這段時間會走到哪，每 0.2 秒看一次：鏡頭前面有別人的大頭、或有人擋在鏡頭和滑的人中間，就算這一次被擋。
+## 回傳被擋的次數（0＝整段都拍得清楚）。
+## （原本只看切過去那一瞬間：丹穴山第 1 關阿土那時候還在旁邊，一秒後就走到鏡頭正前面，帽子蓋掉半個畫面）
+## 只讀資料，不動戰局。
+func _slip_cam_hidden(f: Fighter, track: Array, dir: Vector3, off: Vector3, dur: float) -> int:
+	var others: Array = []        # [路線, 速度, 頭的高度]
+	for o in enemies:
+		if o == f:
+			continue
+		var pts: Array = [o.pos]
+		var spd := 0.0
+		if o.data.get("pile") != null:
+			pts = [o.data.pile]
+		elif not o.alive() or o.data.get("sunk", false):
+			pass
+		elif o.state == "kslide":
+			pts = [o.pos, o.pos + (o.data.get("sdir", Vector3.ZERO) as Vector3) * SLIDE_SPEED * dur]
+			spd = SLIDE_SPEED
+		elif o.state == "chase":
+			pts = _chase_line(o)
+			spd = RUSH_SPEED
+		elif o.state == "lunge":
+			pts = _raw_route(o)
+			spd = RUSH_SPEED * 1.2
+		elif o.state in ["rush", "idle", "patrol", "look", "alert"] and not o.data.get("guard", o.get_meta("guard", false)):
+			pts = _raw_route(o)
+			spd = RUSH_SPEED
+		others.append([pts, spd, 1.0 if o.data.get("sunk", false) else 1.9])
+	var hidden := 0
+	var t := 0.0
+	while t <= dur + 0.001:
+		var look: Vector3 = _along(track, t * SLIDE_SPEED) + dir * 0.9 + Vector3(0, 1.2, 0)
+		var cam: Vector3 = look + off
+		var dist := off.length()
+		var fwd := -off / maxf(dist, 0.001)
+		for oo in others:
+			var head: Vector3 = _along(oo[0], t * float(oo[1])) + Vector3(0, float(oo[2]), 0)
+			var v := head - cam
+			var depth := v.dot(fwd)
+			if depth < 0.3:
+				continue                                  # 在鏡頭後面
+			var lateral := (v - fwd * depth).length()
+			if (lateral - 1.4) / depth > 1.05:
+				continue                                  # 在畫面外（頭的半徑也算進去）
+			if v.length() < SLIP_CAM_NEAR or (depth < dist - 1.4 and lateral < 1.2):
+				hidden += 1                               # 一顆大頭佔掉半個畫面／擋在鏡頭和滑的人中間
+				break
+		t += 0.2
+	return hidden
 
 ## 工人接下來要走的折線（包含他現在的位置）
 func planned_route(f: Fighter) -> Array:
@@ -4374,6 +4455,33 @@ func _mini_state(f: Fighter) -> Array:
 		"giveup":
 			return ["tired", "eyes"]
 	return ["", "eyes"]
+
+## 共用的補間（battle_base 的 _process 每一畫面呼叫）只把角色節點的位置、朝向換成「上一步和這一步之間」，
+## 可是這個模式的姿勢（滑倒時面朝滑行方向躺著滑、被拎在工人手上、泡在洞裡、疊成一堆…）是 _level_visuals() 在物理那一步擺的。
+## 兩邊輪流寫同一個節點：滑倒的人一格面向滑行方向、一格面向原本走的方向（差半圈），家豪一格在手上、一格在地上，
+## 慢動作或畫面比戰局快（一格沒有算到戰局）的時候就輪流出現，看起來像殘影。
+## 這裡改成：先把每個人換到補間後的位置，用這個位置把整套姿勢（_apply_visuals）重擺一次，再換回原本的值。
+## 一格只有一份結果；戰局的資料換回來一模一樣，結果照樣可以重演。
+func _interpolate_visuals() -> void:
+	if not interpolate_visuals or phase == Phase.PREPARE:
+		return
+	var a := clampf(_acc / SIM_DT, 0.0, 1.0)
+	var keep: Array = []
+	for f in all_fighters():
+		var prev: Variant = _vis_prev.get(f)
+		if prev == null:
+			continue
+		var cur: Vector3 = f.pos + Vector3(0, f.air, 0)
+		var from: Vector3 = prev[0]
+		if from.distance_squared_to(cur) > 9.0:
+			continue          # 一步移動超過 3 公尺＝瞬間移動，不補間（跟共用的一樣）
+		keep.append([f, f.pos, f.yaw])
+		f.pos = from.lerp(cur, a) - Vector3(0, f.air, 0)
+		f.yaw = lerp_angle(float(prev[1]), f.yaw, a)
+	_apply_visuals()
+	for k in keep:
+		(k[0] as Fighter).pos = k[1]
+		(k[0] as Fighter).yaw = k[2]
 
 ## 姿勢：滑倒、坐著、泡冰洞、倒栽、拎家豪用程式擺；其他播模型的動畫。表情跟著狀態換。
 func _level_visuals() -> void:
