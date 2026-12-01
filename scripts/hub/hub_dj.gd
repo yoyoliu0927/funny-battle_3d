@@ -482,7 +482,6 @@ func begin() -> bool:
 	map._face_yaw = FACE_YAW
 	map._cam_bias_to = Vector3(3.0, 1.0, -3.5)
 	_prompt.visible = false
-	(map._snd["bgm"] as AudioStreamPlayer).volume_db = -80.0
 	_make_crowd()
 	_play("page")
 	return true
@@ -497,7 +496,6 @@ func end() -> void:
 	_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map._face_yaw = 0.0
 	map._cam_bias_to = Vector3.ZERO
-	(map._snd["bgm"] as AudioStreamPlayer).volume_db = map.BGM_DB
 	_set_crowd_target(0, false)
 	map._journal_check()
 	_ui.queue_redraw()

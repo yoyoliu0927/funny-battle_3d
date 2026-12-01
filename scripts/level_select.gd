@@ -38,6 +38,7 @@ extends Node3D
 ##       V 開關聲音、B 直接進商店；滑鼠點站點／島牌也可以。
 ## 從關卡或商店回來時，家豪站回原本那一格（剛過關就站到下一關）。
 ## 音效：全部用程式即時合成（不用音效檔，跟冰雪島關卡同一種做法），音色統一用音樂盒／木琴那種圓圓的鈴聲。
+##       背景音樂是音檔：主島、世界地圖、主題島都放 Porch Swing Days（見 _tick_bgm），標題畫面另外放 first_light_particles。
 ##       右上角的喇叭按鈕（或按 V）開關聲音；關掉的是整個遊戲的聲音（Master），設定存在 user://settings.cfg，下次開遊戲還記得。
 ## 選單：按 P 打開（畫面上沒有按鈕），跟戰局的暫停選單同一個（scripts/ui/pause_menu.gd）：
 ##       繼續、時間、聲音、畫質（預設「自動」照電腦效能調；也可以選高／中／低，規則在 scripts/web_perf.gd）、操作說明，網頁版多一列全螢幕。
@@ -175,7 +176,7 @@ const MOOD_TIME := 0.7        # 換天色要幾秒
 const HOP_LEN := 2.6          # 家豪走路時一跳多遠（公尺）
 const SETTINGS_PATH := "user://settings.cfg"
 const SND_RATE := 22050
-const BGM_DB := -15.0         # 背景音樂的音量（比音效小聲很多）
+const BGM_DB := -15.0         # 標題畫面音樂的音量（比音效小聲很多）
 
 ## 預設小島的主題（沒有 MAP_SCRIPT 的大關，每一小關照順序輪流用）：島面的顏色、地標模型、樹
 const DEFAULT_THEMES := [
@@ -554,7 +555,7 @@ func _breathe(done: int, total: int) -> void:
 	await get_tree().process_frame
 
 ## 標題畫面的音樂：first_light_particles（2 分 12 秒，匯入時設成循環）。只有開遊戲的標題畫面放，
-## 按下開始就淡出、換成主島的背景音樂（_title_music_tick、_tick_bgm）。檔案不在就照舊直接放背景音樂
+## 按下開始就淡出、換成選關地圖的背景音樂（_title_music_tick、_tick_bgm）。檔案不在就照舊直接放背景音樂
 const TITLE_BGM_PATH := "res://assets/audio/first_light_particles.ogg"
 const TITLE_BGM_FADE := 1.2      # 按下開始之後淡出幾秒
 var _title_bgm: AudioStreamPlayer
@@ -566,7 +567,7 @@ func _title_music_on() -> void:
 	var st := load(TITLE_BGM_PATH) as AudioStream
 	if st == null:
 		return
-	_title_bgm = AudioStreamPlayer.new()        # 背景音樂兩首在 _tick_bgm 裡跟著調成聽不到
+	_title_bgm = AudioStreamPlayer.new()        # 背景音樂在 _tick_bgm 裡跟著調成聽不到
 	_title_bgm.stream = st
 	_title_bgm.volume_db = BGM_DB
 	add_child(_title_bgm)
@@ -595,54 +596,45 @@ func _title_music_tick(dt: float) -> void:
 		return
 	_bgm_in_db = -40.0               # 背景音樂從 -40 dB 開始，兩秒內變回正常音量
 
-## 主島農莊的背景音樂：Kevin MacLeod〈Porch Swing Days - faster〉（CC BY 4.0，出處見 assets/audio/CREDITS.txt），
-## 匯入時設成循環。站在主島上放這首；世界地圖、主題島照舊放音樂盒，兩邊切換時交叉淡入淡出（BGM_SWAP 秒）。
-## 兩首一直在放，只是另一首調成聽不到（BGM_SILENT）；換場景（商店、手帳、關卡）回來，主島音樂從上次放到的地方接著放。
+## 選關地圖的背景音樂：Kevin MacLeod〈Porch Swing Days - faster〉（CC BY 4.0，出處見 assets/audio/CREDITS.txt），
+## 匯入時設成循環。主島農莊、世界地圖、主題島都放這首（按 M、換島都不換歌）；關卡裡是各大關自己的音樂，不歸這裡管。
+## 換場景（商店、手帳、關卡）回來，從上次放到的地方接著放。主島 DJ 台表演時先關掉，DJ 結束再慢慢回來。
 ## 網頁版用預設的 sample 播放（瀏覽器自己放，遊戲卡住也不會斷音），但第一次播之前要把整首歌解碼成 PCM 交給瀏覽器，
 ## 所以在開遊戲的載入畫面後面先做好（_build_audio 的 register_stream_as_sample）。
 ## 不要改成串流播放（PLAYBACK_TYPE_STREAM）：網頁版沒有執行緒，串流要主執行緒邊玩邊解碼，
 ## 慢的電腦畫面一忙音樂就斷斷續續（無頭 Chrome 降速 4 倍實測：每 3 秒只放得出 2 秒）。
-## 也不要在聽不到的時候暫停：網頁版 sample 每次「暫停 → 繼續」，瀏覽器都要重新接上整首歌的音訊緩衝，
-## 按 M 回主島會卡一下（降速 4 倍實測 150～230 ms）；一直放著只調音量就不會
-const FARM_BGM_PATH := "res://assets/audio/porch_swing_days.ogg"
-const FARM_BGM_DB := -23.0       # 這首是混好音的完整歌曲，量起來比音樂盒大聲約 8 dB（RMS），調小讓兩邊聽起來差不多大
-const BGM_SWAP := 1.2            # 主島 ↔ 世界地圖、主題島換音樂：交叉淡入淡出幾秒
+## 也不要用暫停來關掉：網頁版 sample 每次「暫停 → 繼續」，瀏覽器都要重新接上整首歌的音訊緩衝，
+## 會卡一下（降速 4 倍實測 120～270 ms）；一直放著、要關就把音量調到聽不到（BGM_SILENT）
+const BGM_PATH := "res://assets/audio/porch_swing_days.ogg"
+const BGM_SONG_DB := -23.0       # 這首是混好音的完整歌曲，比原本程式合成的音樂盒大聲約 8 dB（RMS），調小讓聽起來差不多大
 const BGM_SILENT := -80.0        # 「聽不到」的音量（dB）
-static var _farm_stream: AudioStream   # 讀一次就留著（換場景不用重讀）
-static var _farm_pos := 0.0      # 主島音樂上次放到第幾秒
-var _farm_bgm: AudioStreamPlayer
-var _bgm_mix := -1.0             # 0＝音樂盒、1＝主島音樂；-1＝剛進場景，第一格直接用該放的那首、不淡入
-var _bgm_in_db := 0.0            # 整體淡入：標題音樂收掉之後從 -40 慢慢回到 0
+static var _bgm_stream: AudioStream   # 讀一次就留著（換場景不用重讀、網頁版也不用重新解碼）
+static var _bgm_pos := 0.0       # 上次放到第幾秒
+var _bgm: AudioStreamPlayer
+var _bgm_in_db := 0.0            # 淡入：標題音樂收掉、DJ 表演結束之後從 -40 慢慢回到 0
 var _bgm_hold := false           # 先不要放背景音樂（第一次玩：標題之後直接接開場劇情）
 
-## 每一格：站在主島（不是拉遠看世界地圖）就放主島音樂，其他地方放音樂盒；換的時候等功率交叉淡入淡出。
-## 標題音樂在放、或是要接開場劇情的時候，兩首都調成聽不到（還是在放：網頁版開機時就先開始放，之後只調音量）
+## 每一格：標題音樂在放、要接開場劇情、DJ 台在表演的時候調成聽不到（還是在放，見上面），其他時候放出來
 func _tick_bgm(dt: float) -> void:
-	var want := 1.0 if _farm_bgm != null and not _map and _is_hub(selected) else 0.0
-	_bgm_mix = want if _bgm_mix < 0.0 else move_toward(_bgm_mix, want, dt / BGM_SWAP)
-	_bgm_in_db = move_toward(_bgm_in_db, 0.0, dt * 20.0)
-	var on := 1.0 if _bgm_free() and not _bgm_hold else 0.0
-	_bgm_set(_snd.get("bgm"), cos(_bgm_mix * PI * 0.5) * on, BGM_DB, 0.0)
-	_bgm_set(_farm_bgm, sin(_bgm_mix * PI * 0.5) * on, FARM_BGM_DB, _farm_pos)
-	if _farm_bgm != null and _farm_bgm.playing:
-		_farm_pos = _farm_bgm.get_playback_position()
-
-## 一個背景音樂播放器：音量 g（0～1，0＝聽不到但照樣在放）。音量有變才設（網頁版每設一次都要叫瀏覽器改一次）
-func _bgm_set(p: AudioStreamPlayer, g: float, db: float, from: float) -> void:
-	if p == null or p.stream == null:    # 網頁版剛開遊戲：音樂盒可能還沒合成好
+	if _bgm == null:
 		return
-	var v := BGM_SILENT if g <= 0.0001 else maxf(db + linear_to_db(g) + _bgm_in_db, BGM_SILENT)
-	if absf(p.volume_db - v) > 0.01:
-		p.volume_db = v
-	if not p.playing:
-		p.play(from)
+	var dj: bool = _dj != null and _dj.active
+	if dj:
+		_bgm_in_db = -40.0           # DJ 結束之後從 -40 dB 淡入
+	else:
+		_bgm_in_db = move_toward(_bgm_in_db, 0.0, dt * 20.0)
+	var on: bool = _bgm_free() and not _bgm_hold and not dj
+	var v := BGM_SONG_DB + _bgm_in_db if on else BGM_SILENT
+	if absf(_bgm.volume_db - v) > 0.01:  # 有變才設（網頁版每設一次都要叫瀏覽器改一次）
+		_bgm.volume_db = v
+	if not _bgm.playing:
+		_bgm.play(_bgm_pos)
+	if _bgm.playing:
+		_bgm_pos = _bgm.get_playback_position()
 
-## 背景音樂（音樂盒或主島音樂）有沒有放出聽得到的聲音
+## 背景音樂有沒有放出聽得到的聲音
 func _bgm_playing() -> bool:
-	for p in [_snd.get("bgm"), _farm_bgm]:
-		if p != null and (p as AudioStreamPlayer).playing and (p as AudioStreamPlayer).volume_db > BGM_SILENT + 1.0:
-			return true
-	return false
+	return _bgm != null and _bgm.playing and _bgm.volume_db > BGM_SILENT + 1.0
 
 ## 標題畫面收掉了：介面拿出來，開始收按鍵
 func _title_end() -> void:
@@ -2542,7 +2534,7 @@ static func set_sound_muted(on: bool) -> void:
 	cf.set_value("audio", "muted", on)
 	cf.save(SETTINGS_PATH)
 
-const SND_IDS := ["hop", "arrive", "bump", "fly", "land", "start", "click", "bgm"]
+const SND_IDS := ["hop", "arrive", "bump", "fly", "land", "start", "click"]
 static var _snd_streams := {}     # 合成好的音效（換場景也留著）
 var _snd_todo: Array = []         # 網頁版第一次開：還沒合成的音效（畫面出來之後一格做一個，見 _synth_step）
 var _snd_wait := 3                # 先讓開頭幾格畫出來再開始合成
@@ -2550,7 +2542,7 @@ func _build_audio() -> void:
 	var cf := ConfigFile.new()
 	if cf.load(SETTINGS_PATH) == OK:
 		AudioServer.set_bus_mute(0, bool(cf.get_value("audio", "muted", false)))
-	# 音效和配樂是程式即時合成的，合成一次要 0.15 秒（網頁版要將近一秒）：第一次做好就留著，之後回到地圖直接拿來用。
+	# 音效是程式即時合成的，合成一次要一點時間（網頁版更久）：第一次做好就留著，之後回到地圖直接拿來用。
 	# 網頁版第一次開遊戲：不要全部擠在開遊戲那一下（黑畫面會更久），先把播放器擺好，畫面出來之後一格合成一個；
 	# 反正瀏覽器要等玩家按過鍵或點過畫面才肯出聲
 	var later := OS.has_feature("web")
@@ -2559,23 +2551,23 @@ func _build_audio() -> void:
 			_snd_streams[id] = _synth(id)
 		var p := AudioStreamPlayer.new()
 		p.stream = _snd_streams.get(id)
-		p.volume_db = BGM_DB if id == "bgm" else -4.0
+		p.volume_db = -4.0
 		add_child(p)
 		_snd[id] = p
 		if p.stream == null:
 			_snd_todo.append(id)
-	# 主島音樂（見 _tick_bgm）：音檔讀一次就留著。什麼時候放、放哪一首都交給 _tick_bgm
-	if _farm_stream == null and ResourceLoader.exists(FARM_BGM_PATH):
-		_farm_stream = load(FARM_BGM_PATH) as AudioStream
-		if _farm_stream != null and OS.has_feature("web"):
-			# 網頁版：趁開遊戲的載入畫面還蓋著，先把整首解碼交給瀏覽器（整場遊戲只做這一次，_farm_stream 一直留著）。
-			# 不先做的話，第一次走到主島那一下才解碼，會多卡一下
-			AudioServer.register_stream_as_sample(_farm_stream)
-	if _farm_stream != null:
-		_farm_bgm = AudioStreamPlayer.new()
-		_farm_bgm.stream = _farm_stream
-		_farm_bgm.volume_db = FARM_BGM_DB
-		add_child(_farm_bgm)
+	# 背景音樂（見 _tick_bgm）：音檔讀一次就留著。什麼時候放出聲音交給 _tick_bgm
+	if _bgm_stream == null and ResourceLoader.exists(BGM_PATH):
+		_bgm_stream = load(BGM_PATH) as AudioStream
+		if _bgm_stream != null and OS.has_feature("web"):
+			# 網頁版：趁開遊戲的載入畫面還蓋著，先把整首解碼交給瀏覽器（整場遊戲只做這一次，_bgm_stream 一直留著）。
+			# 不先做的話，第一次要放的那一下才解碼，會多卡一下
+			AudioServer.register_stream_as_sample(_bgm_stream)
+	if _bgm_stream != null:
+		_bgm = AudioStreamPlayer.new()
+		_bgm.stream = _bgm_stream
+		_bgm.volume_db = BGM_SILENT
+		add_child(_bgm)
 
 static func _synth(id: String) -> AudioStreamWAV:
 	match id:
@@ -2586,10 +2578,9 @@ static func _synth(id: String) -> AudioStreamWAV:
 		"land": return _snd_land()
 		"start": return _snd_start()
 		"click": return _snd_click()
-		"bgm": return _snd_bgm()
 	return null
 
-## 網頁版：還沒合成的音效一格做一個（音樂盒最後，做好之後 _tick_bgm 要用就會開始播）
+## 網頁版：還沒合成的音效一格做一個
 func _synth_step() -> void:
 	if _snd_wait > 0:
 		_snd_wait -= 1
@@ -2760,21 +2751,6 @@ static func _snd_click() -> AudioStreamWAV:
 	var s := _snd_buf(0.2)
 	_bell(s, 0.0, 84, 0.18, 0.4)
 	return _snd_wav(s)
-
-## 背景音樂（世界地圖、主題島）：音樂盒的四小節循環（C–Am–F–G，9.6 秒），音符的尾巴繞回開頭，所以接起來聽不出接縫。
-## 開遊戲的標題畫面另外放 first_light_particles（見 _title_music_on），主島農莊放 Porch Swing Days（見 _tick_bgm）
-static func _snd_bgm() -> AudioStreamWAV:
-	var step := 0.3
-	var melody := [76, -1, 79, -1, 84, -1, 79, 76,  81, -1, 76, -1, 72, -1, 76, -1,
-		77, -1, 81, -1, 84, -1, 81, 77,  79, -1, 74, -1, 79, 83, 86, -1]
-	var bass := [48, 55, 52, 55,  45, 52, 48, 52,  41, 48, 45, 48,  43, 50, 47, 50]
-	var s := _snd_buf(melody.size() * step)
-	for i in melody.size():
-		if melody[i] >= 0:
-			_bell(s, i * step, melody[i], 1.1, 0.20, true)
-	for i in bass.size():
-		_bell(s, i * step * 2.0, bass[i], 0.9, 0.22, true)
-	return _snd_wav(s, true)
 
 # ================================================================== 天色
 
@@ -7026,7 +7002,7 @@ func _autotest() -> void:
 	checks.append(["按 P 打開選單（主島停住）、再按 P 關掉", menu_opened and not _menu.is_open and can_process()])
 	checks.append(["選單裡按 Q 換畫質（%s），轉一圈回到原本、有存檔" % ", ".join(seen),
 		wp != null and String(wp.quality) == q0 and String(qcf.get_value("graphics", "quality", "")) == q0 and seen.size() == wp.qualities().size() and String(seen[0]) != String(seen[1])])
-	checks.append(["音效都合成出來了（%d 個）、背景音樂在播" % _snd.size(), _snd.size() == 8 and _bgm_playing()])
+	checks.append(["音效都合成出來了（%d 個）、背景音樂在播" % _snd.size(), _snd.size() == SND_IDS.size() and _bgm_playing()])
 	if DisplayServer.window_can_draw():
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(out_dir.path_join("00b_level_locked.png"))
