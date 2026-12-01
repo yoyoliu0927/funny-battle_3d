@@ -61,12 +61,16 @@ const STAGES := {
 		"chests": [],
 		"routes": [
 			{"route": [Vector3(-4.0, 0, -2.3), Vector3(-4.0, 0, -2.0)], "loop": false, "pause": 9999.0}]},
-	1: {"towers": [Vector2(0.0, -4.0)],
-		"cannons": [{"pos": Vector2(-9.0, 3.0), "aim": Vector2(0.0, -4.0)}],
+	## 1 = 蹦！飛鴨飛鴨：兩個守衛並肩站在城門內側、面向城門（家豪這關只有 2 顆心，見 fort_battle.gd 的 STAGE_BIRD_HP）。
+	##   不放東西直接衝：兩個一起踢 → 輸。大砲在城門外的西南角（城牆擋住守衛的視線）：
+	##   砲口前撒飼料，把家豪射到守衛頭上；兩人相距 2.6 公尺，瞄準中間一砲砸倒兩個（大砲落地 1.7 公尺內都會被砸倒）。
+	##   中間那座炮塔可以不管（射上去佔領也行，但跳下來會被兩個守衛圍住）
+	1: {"towers": [Vector2(-1.0, -1.0)],
+		"cannons": [{"pos": Vector2(-8.5, 15.5), "aim": Vector2(-4.0, 5.0)}],
 		"chests": [],
 		"routes": [
-			{"route": [Vector3(-8.0, 0, -3.5), Vector3(-5.5, 0, -7.0)], "loop": false, "pause": 1.4},
-			{"route": [Vector3(5.5, 0, -7.0), Vector3(8.0, 0, -3.5)], "loop": false, "pause": 1.4}]},
+			{"route": [Vector3(-5.3, 0, 5.0), Vector3(-5.3, 0, 5.4)], "loop": false, "pause": 9999.0},
+			{"route": [Vector3(-2.7, 0, 5.0), Vector3(-2.7, 0, 5.4)], "loop": false, "pause": 9999.0}]},
 	2: {"towers": [Vector2(3.0, -11.0), Vector2(0.0, -3.0), Vector2(-10.0, -2.0)],
 		"cannons": [{"pos": Vector2(7.0, 5.0), "aim": Vector2(0.0, -3.0)}],
 		"chests": [Vector2(-3.0, -8.0), Vector2(11.0, -2.0)],
@@ -1098,7 +1102,7 @@ func _place_player() -> void:
 ## 進場的三個鏡頭（battle.gd 播）：入口推進 → 西南邊俯瞰 → 東北邊俯瞰
 func intro_shots() -> Array:
 	var c := Vector3(12.0, 0.0, -5.0) if east else Vector3(0.0, 0.0, -3.0)
-	var hint: String = ["提示：在守衛背後撒飼料，家豪會繞過去，從後面偷襲", "提示：在大砲口前撒飼料，把家豪射上炮塔", "提示：三座炮塔各有不同的拆法", "提示：趁指揮官看別處時讓家豪爬梯子偷襲，或用東院的大砲砸他；打掉兩點血他會發怒", "提示：按 4 用風把炮塔的砲口吹向守衛營地；或先放巨石，開打後用風把它吹去撞倒炮塔"][stage]
+	var hint: String = ["提示：在守衛背後撒飼料，家豪會繞過去，從後面偷襲", "提示：城門有兩個守衛，正面衝會被圍毆。用城外的大砲把家豪射到他們頭上", "提示：三座炮塔各有不同的拆法", "提示：趁指揮官看別處時讓家豪爬梯子偷襲，或用東院的大砲砸他；打掉兩點血他會發怒", "提示：按 4 用風把炮塔的砲口吹向守衛營地；或先放巨石，開打後用風把它吹去撞倒炮塔"][stage]
 	var g := Vector3(gate_pos.x, 0, gate_pos.y)
 	var out := Vector3(gate_dir.x, 0, gate_dir.y)
 	var sw := Vector3(-26, 24, 20) if not east else Vector3(-22, 32, 26)

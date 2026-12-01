@@ -26,6 +26,9 @@ signal phase_changed(phase: String)
 enum Phase { PREPARE, RUNNING, ENDED }
 
 const BIRD_MAX_HP := 6.0       # 3 顆心（每關都一樣，跟其他大關統一）
+## 例外：第 1 小關（蹦！飛鴨飛鴨）家豪只有 2 顆心。農夫各只會先手踢一次，3 顆心的話不放任何東西直接衝也一定贏；
+## 2 顆心就得用大砲飛過去（或想辦法別被兩個人都踢到）。教學關另外是「正面被踢一腳就輸」
+const STAGE_BIRD_HP := {1: 4.0}
 const FARMER_MAX_HP := 2.0     # 統一規則：小兵啄一下就倒
 ## 先攻規則：家豪先打到農夫 → 農夫一下就倒、家豪不受傷；
 ## 農夫先踢到家豪 → 家豪掉一顆心，但這個農夫踢完就沒力氣了、不會再踢，家豪回頭一定打得贏他。
@@ -798,6 +801,7 @@ func _ready() -> void:
 	add_child(preload("res://levels/fort/closeup_cam.gd").new())   # 搞笑特寫鏡頭（射出去、落水）
 	_build_pause_menu()
 	_build_view_toggle()
+	_build_music()
 	reset()
 	if view:
 		view.snap_to_hero()   # 開場就在家豪旁邊（進場鏡頭播完會飛回這裡）
@@ -855,7 +859,7 @@ func _build_fighters() -> void:
 	bird.name = "家豪"
 	bird.node = chars.hero
 	bird.is_bird = true
-	bird.max_hp = BIRD_MAX_HP
+	bird.max_hp = float(STAGE_BIRD_HP.get(int(world.get("stage")), BIRD_MAX_HP))
 	bird.speed = 3.2
 	bird.reach = 1.05
 	bird.windup = 0.3
@@ -1887,7 +1891,42 @@ func _step(dt: float) -> void:
 		bird.t += dt
 		_tick_towers(dt)   # 勝負已分，但正在倒的水塔和穀倉要照樣倒完
 
+# ------------------------------------------------------------------ 配樂
+## Cleyton Kauffman〈Children's March Theme〉（CC0，作者標明可以無縫循環；授權見 levels/fort/assets/CREDITS.txt）：
+## 卡通進行曲，家豪一路被轟的感覺。準備階段小聲一點，開打之後大聲，結束後收到很小聲（讓結果卡片出來）
+const MUSIC_PATH := "res://levels/fort/assets/audio/childrens_march_theme.ogg"
+const MUSIC_DB_PREPARE := -12.0
+const MUSIC_DB_RUNNING := -7.0
+const MUSIC_DB_ENDED := -24.0
+var _music: AudioStreamPlayer
+
+func _build_music() -> void:
+	if DisplayServer.get_name() == "headless" or not ResourceLoader.exists(MUSIC_PATH):
+		return
+	var st := load(MUSIC_PATH) as AudioStreamOggVorbis
+	if st == null:
+		return
+	st.loop = true
+	_music = AudioStreamPlayer.new()
+	_music.stream = st
+	_music.volume_db = -40.0
+	add_child(_music)
+	_music.play()
+
+## 音量慢慢靠到這個階段該有的大小（分貝／秒：進來快、出去慢）
+func _tick_music(dt: float) -> void:
+	if _music == null:
+		return
+	var want := MUSIC_DB_PREPARE
+	if phase == Phase.RUNNING:
+		want = MUSIC_DB_RUNNING
+	elif phase == Phase.ENDED:
+		want = MUSIC_DB_ENDED
+	var rate := 30.0 if want > _music.volume_db else 15.0
+	_music.volume_db = move_toward(_music.volume_db, want, rate * dt)
+
 func _process(dt: float) -> void:
+	_tick_music(dt)
 	if view:
 		view.enabled = _intro_i < 0 and _exit_t < 0.0 and _exit_delay <= 0.0 and _cut_t < 0.0
 	if _intro_i >= 0:
