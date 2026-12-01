@@ -25,6 +25,9 @@ s = open(p, encoding='utf-8').read()
 old = "return engine.start({ 'args': ['--main-pack', pack].concat(GODOT_CONFIG['args'] || []) });"
 assert old in s, '載入外殼的 engine.start 改過了，record.sh 要跟著改'
 s = s.replace(old, "var ga = new URLSearchParams(location.search).get('garg'); return engine.start({ 'args': ['--main-pack', pack].concat(GODOT_CONFIG['args'] || [], ga ? ['--'].concat(ga.split(' ')) : []) });")
+# 舊的清單也從外殼拿掉（不然背景先編、遊戲直接拿編好的，錄不到）
+import re
+s = re.sub(r"/\*FB_PACK\*/'[^']*';/\*FB_PACK_END\*/", "/*FB_PACK*/'';/*FB_PACK_END*/", s)
 open(p, 'w', encoding='utf-8').write(s)
 PYEOF2
 

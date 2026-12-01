@@ -250,6 +250,15 @@ var _ov_isle: _Pad           # 島上的那一層介面（站點徽章、泡泡�
 var _ov_map: _Pad            # 世界地圖的那一層介面（島牌）
 var _ov_hud: _Pad            # 標題、右上角的按鈕、右下角的按鍵提示：內容變了才重畫（見 _hud_state）
 var _hud_sig: Array = []     # 上次畫 _ov_hud 時的狀態
+var _hud_vp: SubViewport     # 網頁版：_ov_hud 畫在這張看不見的畫布上（內容變了才畫一次），畫面上只貼它的結果（_hud_rect）
+var _hud_rect: TextureRect
+var _map_vp: SubViewport     # 網頁版：世界地圖不會動的那一半（航海圖底、南北分界、沒選到的島牌、羅盤）畫在這裡，鏡頭動了才重畫（貼在 _map_img）
+var _map_img: TextureRect
+var _ov_map_s: _Pad          # 上面那一半的畫布
+var _map_sig: Array = []
+var _map_age := 0.0
+var _tag_pass := 0           # _paint_tags 畫哪些：0 全部、1 不會動的（沒選到的島）、2 會動的（選到的島、跳動的驚嘆號）
+var _tag_marks: Array = []   # 不會動的那一半裡要跳動的驚嘆號 [位置, 大小]：位置跟著那一半算，每格畫在 _ov_map
 var _hud_age := 0.0          # 距離上次重畫 _ov_hud 幾秒
 var _hud_twinkles: Array = []   # 標題列上要一閃一閃的小星光 [位置, 大小]：位置跟著 _ov_hud 算，每格畫在 _overlay
 var _memo := {}              # 介面每格都要的進度數字（星星、下一站、島牌內容）：算一次留 MEMO_TIME 秒
@@ -551,7 +560,15 @@ func _ready() -> void:
 		# 標題畫面在載入畫面後面先畫兩格（第一格要編著色器），畫好了才叫載入畫面淡出
 		for i in 2:
 			await RenderingServer.frame_post_draw
+		# 背景還在蓋的主題島也等它蓋完：開場動畫的羽毛會飛過北方的島，蓋到一半的話會看到空島，
+		# 而且一座島合零件要卡零點幾秒（慢的電腦一秒多），會卡在動畫中間。載入畫面蓋著時一格蓋一步，動畫照常動
+		var waited := 0.0
+		while not _isle_todo.is_empty() and waited < SHELL_ISLE_WAIT and is_inside_tree():
+			await get_tree().process_frame
+			waited += get_process_delta_time()
 		WebPerf.shell_ready()
+
+const SHELL_ISLE_WAIT := 60.0     # 載入畫面最多等背景蓋島幾秒（保險）
 
 ## 網頁版開機：整張地圖（農莊＋五座主題島＋海、航線、介面）一次蓋完，慢的筆電要卡十幾秒，
 ## Chrome 會跳「頁面沒有回應」。所以開機那一次分成好幾格蓋：每蓋完一塊就讓瀏覽器喘一口氣（畫一格、處理輸入），
@@ -1141,6 +1158,7 @@ const LOW_PROXY := 60.0
 ## 只收不會動的擺設；有腳本的（母雞、戳戳樂、DJ 台、釣魚、居民…）、圓墊、地標、旗子不收，照原本的畫。
 ## 走在農莊上（鏡頭近）一律畫原本的零件，戳、變透明都照舊。不放進 _keep_isles：主島每次回地圖都重蓋，替身也跟著重做
 var _hub_proxies: Array = []
+const HUB_PROXY_MAX_VERTS := 8000
 func _batch_hub_proxy(w: Dictionary) -> void:
 	if not _hub_proxies.is_empty() or w.get("root") == null:
 		return
@@ -1157,7 +1175,9 @@ func _batch_hub_proxy(w: Dictionary) -> void:
 	for c in root.get_children():
 		if c is Node3D:
 			loose.append(c)
-	_hub_proxies = StaticBatch.proxy(root, loose, 200.0, true, skip)
+	# 主島的秋天的樹一棵將近六千個頂點，超過一般替身的上限（PROXY_MAX_VERTS，是給掃描的大石頭用的）：
+	# 世界地圖上二十幾棵一棵三次繪製；它們沒有簡化的網格，合進替身反而少畫很多次
+	_hub_proxies = StaticBatch.proxy(root, loose, 200.0, true, skip, HUB_PROXY_MAX_VERTS)
 	_far_proxies.append_array(_hub_proxies)
 
 ## 效能：畫質「低」時，遠處的小擺設不畫。
@@ -1256,18 +1276,21 @@ func _critter_added(n: Node) -> void:
 func _critter_one(g: GeometryInstance3D) -> void:
 	if _critters.has(g) or (g.visibility_range_end > 0.0 and g.visibility_range_end <= CRITTER_FAR) or g.visibility_range_begin > 0.0:
 		return
+	# 往上找：有角色（characters.gd、animal-*.glb）就算；但整條往上只要經過家豪、船、標題畫面就不算
+	# （家豪自己也是 characters.gd 做的，在 _hero 底下好幾層，先碰到角色腳本不代表不是家豪）
+	var keep := [_hero, _boat, _pier_boat, _title]
+	var critter := false
 	var p: Node = g
-	var depth := 0
-	while p != null and p != self and depth < 10:
-		if p == _hero:
+	while p != null and p != self:
+		if p in keep:
 			return
-		var sc = p.get_script()
-		if (sc != null and String((sc as Script).resource_path).ends_with("/characters.gd")) or String(p.scene_file_path).get_file().begins_with("animal-"):
-			_critters[g] = g.visibility_range_end
-			g.visibility_range_end = CRITTER_FAR
-			return
+		if not critter:
+			var sc = p.get_script()
+			critter = (sc != null and String((sc as Script).resource_path).ends_with("/characters.gd")) or String(p.scene_file_path).get_file().begins_with("animal-")
 		p = p.get_parent()
-		depth += 1
+	if critter:
+		_critters[g] = g.visibility_range_end
+		g.visibility_range_end = CRITTER_FAR
 
 func _low_on_added(n: Node) -> void:
 	if n is GeometryInstance3D and is_ancestor_of(n):
@@ -1435,6 +1458,7 @@ func _merge_piece(piece: Node3D) -> void:
 				mat = mi.get_surface_override_material(s)
 			if mat == null:
 				mat = mi.mesh.surface_get_material(s)
+			mat = StaticBatch.canon(mat)        # 一模一樣的材質當成同一個（見 static_batch.gd）
 			# 畫質中、低：只差顏色的平塗材質合進調色盤（見 static_batch.gd「調色盤合併」）
 			var pal := StaticBatch.palette_sig(mat)
 			var key := ("pal:%s|%d|%d" % [pal, mi.cast_shadow, mi.layers]) if pal != "" else ("%d|%d|%d" % [mat.get_instance_id() if mat else 0, mi.cast_shadow, mi.layers])
@@ -3389,6 +3413,8 @@ func _build_ui() -> void:
 	_overlay = _pad(_layer, _paint_overlay, false)
 	for p in [_ov_isle, _ov_map, _ov_hud, _overlay]:
 		(p as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hud_cache_setup()
+	_map_cache_setup()
 	# 提示字卡
 	_toast = Label.new()
 	_toast.label_settings = UIStyle.ls(26)
@@ -3551,6 +3577,14 @@ func _paint_isle_layer(c: Control) -> void:
 func _paint_map_layer(c: Control) -> void:
 	if worlds.is_empty() or selected < 0:
 		return
+	if _map_vp != null:
+		# 網頁版：不會動的那一半在 _map_vp，這裡只畫會動的
+		_paint_gulls(c, _u())
+		_paint_sparkles(c, _u())
+		_tag_pass = 2
+		_paint_tags(c, _u())
+		_tag_pass = 0
+		return
 	_paint_chart(c, _u())
 	_paint_regions(c, _u())
 	_paint_gulls(c, _u())
@@ -3579,6 +3613,119 @@ func _paint_hud_layer(c: Control) -> void:
 	_paint_hud(c, u)
 	_paint_buttons(c, u)
 	_paint_keys(c, u)
+
+## 網頁版：標題、按鈕、按鍵提示（_ov_hud）雖然不是每格重畫，每一格還是要把上次畫的東西再畫一遍——
+## 一個圓、一條反鋸齒的線、一根羽毛的每一筆都是一次繪製（網頁版每次二十幾個 WebGL 指令），整排加起來一百多次。
+## 所以改畫在一張看不見的畫布（SubViewport）上：內容變了才畫一次，畫面上每格只貼那一張圖（一次繪製）。
+## 畫布用跟主畫面一樣的縮放和字的取樣（canvas_transform、oversampling_override），一個像素對一個像素，看起來一樣；
+## 半透明的地方是「已經乘過透明度」的顏色，貼上去用 PREMULT_ALPHA 混合。桌面版照原本直接畫。
+func _hud_cache_setup() -> void:
+	if not OS.has_feature("web") or "--no-hudcache" in OS.get_cmdline_user_args():
+		return
+	_hud_vp = SubViewport.new()
+	_hud_vp.name = "HudCanvas"
+	_hud_vp.transparent_bg = true
+	_hud_vp.disable_3d = true
+	_hud_vp.gui_disable_input = true
+	_hud_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_hud_vp.canvas_item_default_texture_filter = get_viewport().canvas_item_default_texture_filter
+	_layer.add_child(_hud_vp)
+	_ov_hud.reparent(_hud_vp, false)
+	_hud_rect = TextureRect.new()
+	_hud_rect.name = "HudImage"
+	_hud_rect.texture = _hud_vp.get_texture()
+	_hud_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_hud_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	_hud_rect.material = mat
+	_layer.add_child(_hud_rect)
+	_layer.move_child(_hud_rect, _overlay.get_index())     # 跟原本一樣：在世界地圖的島牌上面、會動的介面下面
+	_hud_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	get_viewport().size_changed.connect(_hud_fit)
+	_hud_fit()
+
+## 畫布的大小、縮放跟主畫面一樣（視窗改大小時再對一次）
+func _hud_fit() -> void:
+	for pair in [[_hud_vp, _ov_hud], [_map_vp, _ov_map_s]]:
+		var vp := pair[0] as SubViewport
+		if vp == null:
+			continue
+		var root := get_viewport()
+		var xf := root.get_final_transform()
+		var vis := root.get_visible_rect().size
+		vp.size = Vector2i(maxi(1, roundi(vis.x * xf.x.x)), maxi(1, roundi(vis.y * xf.y.y)))
+		vp.canvas_transform = Transform2D(Vector2(xf.x.x, 0), Vector2(0, xf.y.y), Vector2.ZERO)
+		vp.oversampling_override = xf.x.x
+		var pad := pair[1] as Control
+		pad.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		pad.position = Vector2.ZERO
+		pad.size = vis
+	_hud_sig = []          # 下一格重畫
+	_map_sig = []
+
+## 網頁版：世界地圖的島牌那一層（_ov_map）每格整個重畫，一個島牌、一條虛線、一個羅盤刻度都是一次繪製，
+## 加起來快兩百次（拿掉這一層世界地圖從 25 跳到 34 FPS）。大部分其實不會動：拆成兩半——
+##   不會動的（航海圖的格線和四周壓暗、南北分界線和兩區的名字、沒選到的島的徽章、羅盤）畫在一張看不見的畫布（_map_vp）上，
+##   鏡頭動了一個像素以上、選到別的島、滑鼠移動、或隔 HUD_REFRESH 秒才重畫，畫面上貼那一張圖；
+##   會動的（海鷗、星光、選到的島牌和它的 Enter、跳動的驚嘆號）照原本每格畫在 _ov_map。
+## 海鷗、星光原本在島牌底下，現在在上面（很少疊到）。桌面版照原本一張畫。
+func _map_cache_setup() -> void:
+	if _hud_vp == null:
+		return                 # 跟標題那張一樣，只有網頁版
+	_map_vp = SubViewport.new()
+	_map_vp.name = "MapCanvas"
+	_map_vp.transparent_bg = true
+	_map_vp.disable_3d = true
+	_map_vp.gui_disable_input = true
+	_map_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_map_vp.canvas_item_default_texture_filter = get_viewport().canvas_item_default_texture_filter
+	_layer.add_child(_map_vp)
+	_ov_map_s = _pad(_map_vp, _paint_map_static, false)
+	_map_img = TextureRect.new()
+	_map_img.name = "MapImage"
+	_map_img.texture = _map_vp.get_texture()
+	_map_img.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_map_img.stretch_mode = TextureRect.STRETCH_SCALE
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	_map_img.material = mat
+	_layer.add_child(_map_img)
+	_layer.move_child(_map_img, _ov_map.get_index())     # 在會動的那一半底下
+	_map_img.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hud_fit()
+
+## 不會動的那一半要不要重畫：鏡頭（地圖上三個點投影到畫面的位置）、選到哪座島、滑鼠在哪（滑過的島牌會展開）
+func _map_state() -> Array:
+	if not _ov_map.visible:
+		return ["off"]
+	var p := PackedVector2Array()
+	for o in [Vector3.ZERO, Vector3(60, 0, 0), Vector3(0, 0, 60)]:
+		p.append(_cam.unproject_position(_map_center + o).round())
+	var cur := int(_jump.e) if not _jump.is_empty() else selected
+	return [get_viewport().get_visible_rect().size, p, cur, _jump.is_empty(), selected,
+		(get_viewport().get_mouse_position() / 4.0).floor()]
+
+## 世界地圖不會動的那一半（畫在 _map_vp 上）
+func _paint_map_static(c: Control) -> void:
+	if worlds.is_empty() or selected < 0:
+		return
+	var u := _u()
+	_paint_chart(c, u)
+	_paint_regions(c, u)
+	_tag_pass = 1
+	_paint_tags(c, u)
+	_tag_pass = 0
+	_paint_compass(c, u)
+
+## 島牌上跳動的驚嘆號：畫不會動的那一半時先記下來，每格畫在會動的那一半
+func _mark_or_defer(c: Control, at: Vector2, s: float) -> void:
+	if _tag_pass == 1:
+		_tag_marks.append([at, s])
+	else:
+		_next_mark(c, at, s)
 
 ## _ov_hud 畫出來的樣子取決於這些：有一個變了就重畫（漏掉的也最多晚 HUD_REFRESH 秒）。
 ## 開船、選船時每格都畫（_hud_state 回傳空的）
@@ -4024,10 +4171,13 @@ func _hub_total() -> Array:
 
 ## 世界地圖：每座島頭上一張島牌（圓徽章＋名字＋星星）。家豪所在的那座大一號，下面多一顆「登島」按鈕。
 func _paint_tags(c: Control, u: float) -> void:
-	_tag_rects.resize(entries.size())
-	_go_rect = Rect2()
+	if _tag_pass != 2:
+		_tag_rects.resize(entries.size())
+		_tag_marks = []
+	if _tag_pass != 1:
+		_go_rect = Rect2()
 	var f := _font()
-	var mouse := c.get_local_mouse_position()
+	var mouse := _ov_map.get_local_mouse_position()    # 主畫面上的滑鼠（不會動的那一半畫在另一張畫布上，那裡沒有滑鼠）
 	var vs := get_viewport().get_visible_rect().size
 	var cur := int(_jump.e) if not _jump.is_empty() else selected
 	var hint := _next_isle()
@@ -4035,6 +4185,8 @@ func _paint_tags(c: Control, u: float) -> void:
 	order.erase(cur)
 	order.append(cur)                     # 選到的最後畫，蓋在最上面
 	for e in order:
+		if (_tag_pass == 1 and e == cur) or (_tag_pass == 2 and e != cur):
+			continue                          # 只畫這一半的
 		var w: Dictionary = worlds[e]
 		var info := _tag_info(e)
 		var on: bool = e == cur
@@ -4130,7 +4282,7 @@ func _paint_tags(c: Control, u: float) -> void:
 		var tcol := INK if kind != "locked" else Color("7d776c")
 		_text(c, Vector2(r.position.x + 66 * s, r.position.y + 30 * s + ts * 0.36), title, ts, tcol)
 		if e == hint:
-			_next_mark(c, r.position + Vector2(r.size.x - 6 * s, 4 * s), s)       # 下一站：跟島上「下一關」同一顆紅色驚嘆號
+			_mark_or_defer(c, r.position + Vector2(r.size.x - 6 * s, 4 * s), s)       # 下一站：跟島上「下一關」同一顆紅色驚嘆號
 		if gate > 0:
 			_gate_mark(c, Vector2(r.position.x + 66 * s + tw + 16 * s + _gate_width(s, gate), r.position.y + 30 * s), s, gate)
 		if stat != "":
@@ -4151,6 +4303,9 @@ func _paint_tags(c: Control, u: float) -> void:
 			UIStyle.draw_keycap(c, kp, "Enter", 17 * s)
 			_go_rect = Rect2(kp, go_ks).grow(10 * s)
 		_tag_rects[e] = r
+	if _tag_pass == 2:
+		for mk in _tag_marks:
+			_next_mark(c, mk[0], float(mk[1]))      # 不會動的那一半記下來的驚嘆號（要跳）
 
 ## 沒選到的島：一顆圓徽章（跟島牌上的同一個圖案）＋外圈的星星進度，還沒能上的島右下角掛一個小鎖頭
 func _paint_mini_tag(c: Control, u: float, e: int, info: Dictionary, bc: Vector2, br: float, next: bool) -> void:
@@ -4180,7 +4335,7 @@ func _paint_mini_tag(c: Control, u: float, e: int, info: Dictionary, bc: Vector2
 		c.draw_circle(bc + Vector2(br * 0.72, br * 0.72), 11 * u, PAPER)
 		_lock_icon(c, bc + Vector2(br * 0.72, br * 0.78), 8 * u, Color("8a857a"))
 	if next:
-		_next_mark(c, bc + Vector2(br * 0.8, -br * 0.9), u * 0.8)
+		_mark_or_defer(c, bc + Vector2(br * 0.8, -br * 0.9), u * 0.8)
 
 ## 南北的分界線（海面上一道手繪虛線，經過主島時斷開）和兩區的名字（左邊靠分界線，北在上、南在下）
 func _paint_regions(c: Control, u: float) -> void:
@@ -5233,6 +5388,9 @@ func _process(dt: float) -> void:
 	_ov_isle.visible = _ov_isle.modulate.a > 0.01
 	_ov_map.modulate.a = smoothstep(0.55, 1.0, z)
 	_ov_map.visible = _ov_map.modulate.a > 0.01
+	if _map_img != null:
+		_map_img.modulate.a = _ov_map.modulate.a
+		_map_img.visible = _ov_map.visible
 	if not _ov_isle.visible:
 		_start_rect = Rect2()
 	if _mood_k < 1.0:
@@ -5286,9 +5444,20 @@ func _process(dt: float) -> void:
 		_hud_sig = hs
 		_hud_age = 0.0
 		_ov_hud.queue_redraw()
+		if _hud_vp != null:
+			_hud_vp.render_target_update_mode = SubViewport.UPDATE_ONCE    # 畫布也畫一次
 	_overlay.queue_redraw()
 	_ov_isle.queue_redraw()
 	_ov_map.queue_redraw()
+	if _map_vp != null:
+		_map_age += dt
+		var ms := _map_state()
+		if ms != _map_sig or (_ov_map.visible and _map_age >= HUD_REFRESH):
+			_map_sig = ms
+			_map_age = 0.0
+			if _ov_map.visible:
+				_ov_map_s.queue_redraw()
+				_map_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 ## 家豪的動作：走路（一跳一跳）、換島（飛過去）、原地待機
 func _tick_hero(dt: float) -> void:

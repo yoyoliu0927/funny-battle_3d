@@ -6,7 +6,8 @@
 //   H：每個著色器的 [雜湊, 0 頂點／1 片段]（雜湊跟 loading_shell.html 的 hashStr 一樣）
 //   P：每個 program 的 [著色器, 著色器（照遊戲 attachShader 的順序）, transform feedback（T 的第幾個，-1 沒有）, 場景（G 的第幾個）]，照遊戲第一次用到的順序
 //   T：transform feedback 設定；G：場景路徑
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 
 const [out, ...inputs] = process.argv.slice(2);
@@ -183,5 +184,18 @@ for (let i = 0; i < back.S.length; i++) {
 
 const b64 = gz.toString('base64');
 writeFileSync(out, `[gd_resource type="Resource" format=3]\n\n[resource]\nmetadata/pack = "${b64}"\n`);
+// 同一份也寫進網頁的載入外殼（同一個資料夾的 loading_shell.html 的 FB_PACK）：網頁一打開就能先解、
+// 遊戲一建好 WebGL 就開始在背景編（不用等遊戲開機跑到一半才交過來）
+const shell = join(dirname(out), 'loading_shell.html');
+if (existsSync(shell)) {
+  const html = readFileSync(shell, 'utf8');
+  const re = /\/\*FB_PACK\*\/'[^']*';\/\*FB_PACK_END\*\//;
+  if (re.test(html)) {
+    writeFileSync(shell, html.replace(re, () => `/*FB_PACK*/'${b64}';/*FB_PACK_END*/`));
+    console.log(`→ ${shell}（FB_PACK）`);
+  } else {
+    console.warn(`${shell} 裡找不到 FB_PACK，網頁外殼沒有更新`);
+  }
+}
 console.log(`錄到 ${total} 次、不重複的 program ${P.length} 個、著色器 ${S.length} 個、場景 ${G.length} 個；`
   + `JSON ${(json.length / 1e6).toFixed(1)} MB → gzip ${(gz.length / 1024).toFixed(0)} KB → ${out}`);

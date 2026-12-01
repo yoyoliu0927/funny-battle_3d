@@ -38,9 +38,9 @@ static func merge(root: Node3D, pieces: Array, strict := false, skip := {}, cach
 ## 頂點很多的模型（掃描的大石頭一顆六萬多個頂點）不放進替身：它們自己有照距離簡化的網格（LOD），
 ## 合進替身反而變成遠遠的也要畫全部細節，做替身也慢（網頁版要先從顯示卡讀回來）
 const PROXY_MAX_VERTS := 4000
-static func proxy(root: Node3D, pieces: Array, far: float, strict := true, skip := {}) -> Array:
+static func proxy(root: Node3D, pieces: Array, far: float, strict := true, skip := {}, max_verts := PROXY_MAX_VERTS) -> Array:
 	# 只合認得出來的網格（程式每次重做的島面不合，不然網頁版每次都要從顯示卡讀）；結果不另外留（替身本身就一直留著，見 level_select 的 _keep_isles）
-	var r := _build(root, pieces, strict, skip, false, "FarProxy", PROXY_MAX_VERTS, true)
+	var r := _build(root, pieces, strict, skip, false, "FarProxy", max_verts, true)
 	if r.is_empty():
 		return []
 	var meshes: Dictionary = r.meshes
@@ -164,7 +164,7 @@ static func _collect(n: Node, inv: Transform3D, parts: Array, groups: Array, gro
 			return             # 要留結果的合併：每次都重新做的網格（程式蓋的島面）認不出來是同一個，不合
 	var xf := inv * mi.global_transform
 	for s in mi.mesh.get_surface_count():
-		var mat := mi.get_active_material(s)
+		var mat := canon(mi.get_active_material(s))
 		var pal := palette_sig(mat)
 		var key := ("pal:%s|%d|%d" % [pal, mi.cast_shadow, mi.layers]) if pal != "" else ("%d|%d|%d" % [mat.get_instance_id() if mat else 0, mi.cast_shadow, mi.layers])
 		if not group_of.has(key):
@@ -207,6 +207,45 @@ static func _local_space(m: Material) -> bool:
 				or code.contains("billboard") or re.search(code) != null
 		return bool(_local_cache[sh]) or ((m as ShaderMaterial).next_pass != null and _local_space((m as ShaderMaterial).next_pass))
 	return true
+
+# ---------------------------------------------------------------- 一模一樣的材質當成同一個
+
+## 匯入的模型每一個都有自己的一份材質：Kenney 素材包的幾十個模型都是「同一張 colormap.png、同樣的設定」，
+## 卻是幾十個不同的材質，合併時一個材質一個面，畫面上一樣的東西要分好幾次畫。
+## 有貼圖的內建材質（StandardMaterial3D／ORMMaterial3D）設定完全一樣的，合併時用同一個（第一個看到的）：樣子不會變。
+## 沒貼圖的交給調色盤（它會照每個原本的材質跟著變色）；著色器材質不動。
+static var _canon_sig := {}   # 材質 id → 設定的簽名
+static var _canon := {}       # 簽名 → WeakRef(代表的材質)
+static func canon(m: Material) -> Material:
+	if not m is BaseMaterial3D:
+		return m
+	var b := m as BaseMaterial3D
+	if b.albedo_texture == null:
+		return m
+	var id := m.get_instance_id()
+	var sig = _canon_sig.get(id)
+	if sig == null:
+		var parts := PackedStringArray([m.get_class()])
+		for pr in m.get_property_list():
+			if not (int(pr.usage) & PROPERTY_USAGE_STORAGE):
+				continue
+			var nm := String(pr.name)
+			if nm.begins_with("resource_") or nm == "script" or nm.begins_with("metadata/"):
+				continue
+			var v = m.get(nm)
+			parts.append("%s=%s" % [nm, ("#%d" % (v as Object).get_instance_id()) if v is Object else str(v)])
+		sig = "|".join(parts)
+		if _canon_sig.size() > 8192:
+			_canon_sig.clear()
+		_canon_sig[id] = sig
+	var w = _canon.get(sig)
+	var c = (w as WeakRef).get_ref() if w != null else null
+	if c == null:
+		if _canon.size() > 4096:
+			_canon.clear()
+		_canon[sig] = weakref(m)
+		return m
+	return c
 
 # ---------------------------------------------------------------- 調色盤合併（選關地圖、畫質中低）
 #
@@ -364,60 +403,60 @@ static func palette_refresh() -> void:
 ## refs 收集用到的原本材質：呼叫的人要把它掛在合好的網格上（meta palette_refs）。調色盤只記弱參照，
 ## 原本的節點合併後就刪掉了，沒人留著的材質會被釋放，那一格就變黑——由合好的網格留著，網格不在了格子才空出來
 static func palette_arrays(items: Array, refs: Array) -> Array:
-	var pos := PackedVector3Array()
-	var nor := PackedVector3Array()
-	var uv1 := PackedVector2Array()
-	var idx := PackedInt32Array()
+	# 每個零件只換掉 UV（整片填「第幾格」），位置、法線照原本的，交給 SurfaceTool.append_from 在引擎裡搬（跟一般的合併一樣）。
+	# 以前在 GDScript 裡一個頂點一個頂點轉、一個索引一個索引加：丹穴山一座島要一秒多（慢的電腦），開機卡在那裡
+	var st := SurfaceTool.new()
+	var any := false
 	for it in items:
 		var a: Array = (source(it[0], it[1]) as _CpuMesh).arrays
-		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-		var nv := v.size()
-		if nv == 0:
+		var v = a[Mesh.ARRAY_VERTEX]
+		if v == null or (v as PackedVector3Array).size() == 0:
 			continue
-		var xf: Transform3D = it[2]
-		var base := pos.size()
-		pos.append_array(xf * v)
-		var n = a[Mesh.ARRAY_NORMAL]
-		if n != null and (n as PackedVector3Array).size() == nv:
-			var nn: PackedVector3Array = Transform3D(xf.basis.inverse().transposed(), Vector3.ZERO) * (n as PackedVector3Array)
-			for j in nv:
-				nn[j] = nn[j].normalized()
-			nor.append_array(nn)
-		else:
-			var up := PackedVector3Array()
-			up.resize(nv)
-			up.fill(Vector3.UP)
-			nor.append_array(up)
+		var nv := (v as PackedVector3Array).size()
+		var a2 := a.duplicate()        # 淺的複製：只換掉下面這幾個陣列，其他的照用
 		var m: Material = it[3]
 		if m is ShaderMaterial and a[Mesh.ARRAY_TEX_UV] != null:
-			uv1.append_array(a[Mesh.ARRAY_TEX_UV])         # 已經是調色盤：第幾格照舊，原本的材質也跟著留
-			for r in (it[0] as Mesh).get_meta(&"palette_refs", []):
+			for r in (it[0] as Mesh).get_meta(&"palette_refs", []):    # 已經是調色盤：第幾格照舊，原本的材質也跟著留
 				if not refs.has(r):
 					refs.append(r)
 		else:
 			if not refs.has(m):
 				refs.append(m)
-			var slot := _pal_slot(palette_sig(m), m)
 			var u := PackedVector2Array()
 			u.resize(nv)
-			u.fill(Vector2(slot + 0.5, 0.0))
-			uv1.append_array(u)
-		var ia = a[Mesh.ARRAY_INDEX]
-		if ia != null and (ia as PackedInt32Array).size() > 0:
-			var ii: PackedInt32Array = (ia as PackedInt32Array).duplicate()
-			for j in ii.size():
-				ii[j] += base
-			idx.append_array(ii)
-		else:
-			for j in nv:
-				idx.append(base + j)
-	var out := []
-	out.resize(Mesh.ARRAY_MAX)
-	out[Mesh.ARRAY_VERTEX] = pos
-	out[Mesh.ARRAY_NORMAL] = nor
-	out[Mesh.ARRAY_TEX_UV] = uv1
-	out[Mesh.ARRAY_INDEX] = idx
-	return out
+			u.fill(Vector2(_pal_slot(palette_sig(m), m) + 0.5, 0.0))
+			a2[Mesh.ARRAY_TEX_UV] = u
+		# 調色盤只用位置、法線、UV：其他的不帶（每個零件帶的不一樣，合在一起也用不到）
+		for k in [Mesh.ARRAY_TANGENT, Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV2, Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_CUSTOM1,
+				Mesh.ARRAY_CUSTOM2, Mesh.ARRAY_CUSTOM3, Mesh.ARRAY_BONES, Mesh.ARRAY_WEIGHTS]:
+			a2[k] = null
+		var n = a2[Mesh.ARRAY_NORMAL]
+		if n == null or (n as PackedVector3Array).size() != nv:
+			var up := PackedVector3Array()
+			up.resize(nv)
+			up.fill(Vector3.UP)
+			a2[Mesh.ARRAY_NORMAL] = up
+		var ia = a2[Mesh.ARRAY_INDEX]
+		if ia == null or (ia as PackedInt32Array).size() == 0:
+			a2[Mesh.ARRAY_INDEX] = PackedInt32Array(range(nv))     # 沒有索引的（很少）：一個頂點一個
+		var xf: Transform3D = it[2]
+		var sc := xf.basis.get_scale()
+		if not (is_equal_approx(sc.x, sc.y) and is_equal_approx(sc.y, sc.z)):
+			# 不等比縮放（壓扁的雲）：append_from 的法線只乘 basis，方向會歪；先自己用反轉置轉好，位置也先轉好
+			a2[Mesh.ARRAY_NORMAL] = Transform3D(xf.basis.inverse().transposed(), Vector3.ZERO) * (a2[Mesh.ARRAY_NORMAL] as PackedVector3Array)
+			a2[Mesh.ARRAY_VERTEX] = xf * (v as PackedVector3Array)
+			xf = Transform3D.IDENTITY
+		st.append_from(cpu_mesh(a2), 0, xf)
+		any = true
+	if not any:
+		var out := []
+		out.resize(Mesh.ARRAY_MAX)
+		out[Mesh.ARRAY_VERTEX] = PackedVector3Array()
+		out[Mesh.ARRAY_NORMAL] = PackedVector3Array()
+		out[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
+		out[Mesh.ARRAY_INDEX] = PackedInt32Array()
+		return out
+	return st.commit_to_arrays()
 
 ## 加一個面（跟 add_surface_from_arrays 一樣；留著這個入口，調色盤以後要換存法只改這裡）
 static func add_surface(am: ArrayMesh, arrays: Array) -> void:

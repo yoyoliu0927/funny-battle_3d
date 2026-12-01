@@ -587,7 +587,11 @@ func _send_shader_pack() -> void:
 	if _pack_sent or not OS.has_feature("web") or _headless:
 		return
 	_pack_sent = true
-	if "--perf-pack=0" in OS.get_cmdline_user_args() or not ResourceLoader.exists(SHADER_PACK):
+	if "--perf-pack=0" in OS.get_cmdline_user_args():
+		JavaScriptBridge.eval("window.fbShaders && window.fbShaders.off()", true)
+		return
+	# 網頁的載入外殼裡已經有同一份清單（tools/web_shaders/pack.mjs 寫進去的）：網頁一打開就解好、遊戲一建好 WebGL 就在背景編了
+	if bool(JavaScriptBridge.eval("!!(window.fbShaders && window.fbShaders.has())", true)) or not ResourceLoader.exists(SHADER_PACK):
 		return
 	var r := load(SHADER_PACK)
 	var b64 := str(r.get_meta(&"pack", "")) if r != null else ""
