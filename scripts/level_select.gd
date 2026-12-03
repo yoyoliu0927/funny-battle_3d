@@ -34,7 +34,8 @@ extends Node3D
 ## 沒有三星紀錄的大關，過關就用打勾表示。
 ##
 ## 操作（島上）：← → 沿著路走、數字鍵直接走到那一格、Enter 開始（商店：進去；家：重看開場）、M／Tab／Esc 拉遠看世界地圖。
-## 操作（世界地圖）：方向鍵飛到那個方向的島、Enter（或 M／Tab）登島、Esc 回到開場。
+## 操作（世界地圖）：方向鍵飛到那個方向的島、Enter（或 M／Tab）登島、H 推薦路線（scripts/hub/hub_guide.gd）、Esc 回到開場。
+## 第一次玩：島上先提示按 M，第一次拉遠到世界地圖會自動出現推薦路線卡（看過就記在手帳存檔）。
 ##       V 開關聲音、B 直接進商店；滑鼠點站點／島牌也可以。
 ## 從關卡或商店回來時，家豪站回原本那一格（剛過關就站到下一關）。
 ## 音效：全部用程式即時合成（不用音效檔，跟冰雪島關卡同一種做法），音色統一用音樂盒／木琴那種圓圓的鈴聲。
@@ -75,6 +76,7 @@ const SAIL_CAM := 1.45            # 開船時鏡頭拉遠幾倍
 const PauseMenu := preload("res://scripts/ui/pause_menu.gd")   # P 選單（跟戰局的暫停選單同一個，換一組選項）
 const WebPerf := preload("res://scripts/web_perf.gd")         # 效能小幫手（從這個場景直接開也會裝上）
 const HubWalk := preload("res://scripts/hub/hub_walk.gd")         # 主島自由走：位置、障礙、吸附站點（實驗：experiment/free-walk）
+const HubGuide := preload("res://scripts/hub/hub_guide.gd")       # 第一次玩的引導：提示按 M、世界地圖上的推薦路線卡（H 再看一次）
 
 ## 主島自由走的障礙：模型檔名 -> 擋多大一圈（公尺）。蓋主島的時候 _spawn_fit 看到這些檔名就登記
 const HUB_SOLID := {
@@ -283,6 +285,7 @@ var _dj: Node3D              # 家豪的 DJ 台（hub_dj.gd）
 var _fishing: Node3D         # 農莊池塘和釣魚小遊戲（hub_fishing.gd）
 var _growth: Node3D          # 農莊跟著旅程長大（hub_growth.gd）
 var _journal: CanvasLayer    # 冒險手帳（hub_journal.gd）
+var _tour: CanvasLayer       # 第一次玩的引導（hub_guide.gd）
 var _cam_bias := Vector3.ZERO      # 鏡頭多看向哪邊（釣魚時偏向池塘）
 var _cam_bias_to := Vector3.ZERO
 var _face_yaw := 0.0         # 家豪待機時朝哪個方向（0 = 面對鏡頭；釣魚時朝池塘）
@@ -363,7 +366,7 @@ func _ready() -> void:
 		get_tree().change_scene_to_file.call_deferred(story_end)
 		return
 	for a in OS.get_cmdline_user_args():
-		if a == "--autotest" or a.begins_with("--mapshots=") or a.begins_with("--hubshots=") or a.begins_with("--titleshots=") or a == "--freetest" or a.begins_with("--freeshots=") or a == "--sailtest" or a.begins_with("--sailshots=") or a.begins_with("--todshots=") or a == "--todtest":
+		if a == "--autotest" or a.begins_with("--mapshots=") or a.begins_with("--hubshots=") or a.begins_with("--titleshots=") or a == "--freetest" or a.begins_with("--freeshots=") or a == "--sailtest" or a.begins_with("--sailshots=") or a.begins_with("--todshots=") or a == "--todtest" or a.begins_with("--guideshots="):
 			Journal.persist = false          # 測試不寫玩家的手帳存檔
 			_defer_isles = false             # 測試照舊一次蓋好（截圖、自動測試要馬上看到每座島）
 	if "--perf-nolazy" in OS.get_cmdline_user_args():
@@ -446,6 +449,9 @@ func _ready() -> void:
 	_journal = HubJournal.new()
 	_journal.map = self
 	add_child(_journal)
+	_tour = HubGuide.new()
+	_tour.map = self
+	add_child(_tour)
 	_build_audio()
 	await _breathe(entries.size() + 3, steps)
 	var args := OS.get_cmdline_user_args()
@@ -459,7 +465,11 @@ func _ready() -> void:
 	var sail_shots := ""
 	var tod_shots := ""
 	var tod_test := false
+	var guide_shots := ""
 	for a in args:
+		if a.begins_with("--guideshots="):
+			guide_shots = a.substr(13)
+			testing = true
 		if a.begins_with("--mapshots="):
 			shots = a.substr(11)
 			testing = true
@@ -519,7 +529,7 @@ func _ready() -> void:
 	elif not testing:
 		_zoom = 1.0                      # 剛開遊戲：先看一眼整張世界地圖，再拉近到主島
 	_place_hero(true)
-	if want_title and hub_shots == "" and not hub_test and not free_test and free_shots == "" and not sail_test and sail_shots == "" and tod_shots == "" and not tod_test:
+	if want_title and guide_shots == "" and hub_shots == "" and not hub_test and not free_test and free_shots == "" and not sail_test and sail_shots == "" and tod_shots == "" and not tod_test:
 		# 剛開遊戲：先放標題畫面。按下開始之後鏡頭直接滑到主島（第一次玩會先接開場劇情）
 		_zoom = 0.0
 		_layer.visible = false
@@ -547,9 +557,12 @@ func _ready() -> void:
 		_todshots.call_deferred(tod_shots)
 	if tod_test:
 		_todtest.call_deferred()
+	if guide_shots != "":
+		_tour.shots.call_deferred(guide_shots)
 	if _title == null and not testing:
 		_growth_check.call_deferred()
 		_journal_check.call_deferred()
+		_tour.arrive()
 	if _slicing:
 		_slicing = false
 		process_mode = Node.PROCESS_MODE_INHERIT
@@ -673,6 +686,7 @@ func _title_end() -> void:
 	_layer.visible = true
 	_growth_check()
 	_journal_check()
+	_tour.arrive()
 
 ## 讀大關清單：第 0 座是主島（農莊：商店、冒險紀錄、家、告示牌、碼頭），接著是主題島（不夠 ISLAND_SLOTS 座的用「還沒開放」補滿）
 func _load_chapters() -> void:
@@ -4768,7 +4782,7 @@ func _paint_keys(c: Control, u: float) -> void:
 		else:
 			items = [[["W", "A", "S", "D"], "開船"], [["Shift"], "加速"], [["H"], "汽笛"], [["P"], "自動航行"], [["Esc"], "回農莊"], [["M"], "世界地圖"]]
 	elif _zoom > 0.5:
-		items = [[["↑", "←", "↓", "→"], "選島"], [["Esc"], "返回標題"]]
+		items = [[["↑", "←", "↓", "→"], "選島"], [["H"], "推薦路線"], [["Esc"], "返回標題"]]
 	else:
 		# 島上：只教還沒用過的按鍵，用過一次那一格就收掉；全部用過整條就不見了。
 		# Enter 寫在泡泡上，這裡不重複（完整的說明在告示牌）；M 世界地圖一直留在最右邊
@@ -5145,6 +5159,8 @@ func _unhandled_input(ev: InputEvent) -> void:
 		_idle_t = 0.0
 	if _title != null:
 		return                       # 標題畫面還開著：按鍵都給它
+	if _tour != null and _tour.input(ev):
+		return                       # 路線卡開著（按鍵都給它），或世界地圖上按 H 叫出路線卡
 	if _fishing.active or _dj.active or _journal.is_open():
 		if ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == KEY_V:
 			_toggle_sound()          # 釣魚和手帳開著：其他按鍵它們自己處理，只有 V（聲音）放行
