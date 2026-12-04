@@ -39,6 +39,7 @@ extends Node
 ##    網頁版另外照畫質限制畫布解析度（縮放倍率最多：高 2、中 1.5、低 1 倍，見 _update_dpr_cap）。
 ## 7. 按 F4：畫面左上角顯示效能數字（FPS、最慢一格、繪製次數、畫質、顯示卡），給測試的人截圖回報，再按一次收起來。
 ##    其他腳本想看現在的畫質等級：WebPerf.level(get_tree())（0 最高～3 低；還沒裝好當作「高」）。
+## 8. 網頁版：瀏覽器把遊戲畫面收走（WebGL context lost）時，「自動」畫質降一級存起來，見下面第 8 段。
 ##
 ## 測試用參數（放在 `--` 後面）：--perf-web（桌面版也套用網頁版的設定）、--perf-keep=0（不留著色器）、--perf-warm=0（不預熱）、
 ##   --perf-low=0／1／2／3（直接用這一級畫質：0 最高、1 高、2 中、3 低，不自動調、不存檔）、--perf-pack=0（不交著色器清單）
@@ -211,6 +212,7 @@ func _ready() -> void:
 			_forced = true
 	print("WebPerf: 畫質 %s（顯示卡：%s）" % [quality_label(), gpu_name if gpu_name != "" else "?"])
 	_send_shader_pack()
+	_hook_context_lost()
 	get_tree().node_added.connect(_on_node_added)
 	# 裝上之前就已經在樹裡的東西也看一次（例如直接從關卡場景開始跑）
 	for n in get_tree().root.find_children("*", "", true, false):
@@ -602,6 +604,43 @@ func _send_shader_pack() -> void:
 func _want_shaders(scene_path: String) -> void:
 	if _pack_sent and scene_path != "":
 		JavaScriptBridge.eval("window.fbShaders && window.fbShaders.want(%s)" % JSON.stringify(scene_path), true)
+
+# ---------------------------------------------------------------- 8. 網頁版：瀏覽器把畫面收走（WebGL context lost）
+#
+# 顯示卡記憶體不夠、驅動程式重新啟動、瀏覽器的繪圖程序當掉時，遊戲的畫面整個不見而且救不回來，只能重新整理
+# （試玩回饋：進霧山楓燃時跳「WebGL context lost, please reload the page」）。
+# 網頁的載入外殼（assets/web/loading_shell.html 的第 5 段）接住這件事、蓋一張紙條請玩家重新整理，同時叫這裡：
+# 畫質是「自動」的話降一級並記成上限（跟「這台電腦跑不動那一級」一樣存在 settings.cfg），重新整理之後比較不會再發生。
+# 玩家自己選的畫質不動，紙條上請他自己調低。
+
+var _lost_cb = null        # 交給網頁的函式要留著，不然會被回收
+var context_lost := false
+
+func _hook_context_lost() -> void:
+	if not OS.has_feature("web") or _headless:
+		return
+	_lost_cb = JavaScriptBridge.create_callback(_on_context_lost)
+	var win = JavaScriptBridge.get_interface("window")
+	if win != null:
+		win.fbOnContextLost = _lost_cb
+
+func _on_context_lost(_args: Array) -> void:
+	if context_lost:
+		return
+	context_lost = true
+	var kind := 0
+	if quality != "auto":
+		kind = 2
+	elif not _forced and low < AUTO_WORST:
+		_floor = mini(low + 1, AUTO_WORST)
+		low = _floor
+		_stuck = true              # 畫面已經沒了，FPS 不準：不要再自動調
+		_save_settings()
+		kind = 1
+	print("WebPerf: 瀏覽器把畫面收走了（WebGL context lost），畫質 %s" % quality_label())
+	AudioServer.set_bus_mute(0, true)   # 畫面沒了，音樂、音效不要繼續放（不存檔，重新整理就恢復）
+	RenderingServer.render_loop_enabled = false   # 也不用再畫了（不然每一格都報一次「畫不出來」的錯誤）
+	JavaScriptBridge.eval("window.fbLostNote && window.fbLostNote(%d)" % kind, true)
 
 # ---------------------------------------------------------------- 7. 效能數字（F4）
 #
