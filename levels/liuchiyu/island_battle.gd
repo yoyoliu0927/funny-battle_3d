@@ -1283,8 +1283,28 @@ func _hide_dead_bars() -> void:
 ## 家豪在這個大關只有三顆心（共用設定是五顆；一顆心 = HEART_HP 點血）
 const BIRD_HEARTS := 3
 
+# 水霧、煙霧和星光面向鏡頭時會忽略父節點的縮放，預熱時會在畫面中央閃一下。
+# 只縮小預熱副本的面片，保留材質預熱和場景裡的特效大小。
+func _watch_warm_root(node: Node) -> void:
+	if node.name in [&"WebPerfWarm", &"WebPerfWarmLit"]:
+		node.child_entered_tree.connect(_shrink_warm_effect)
+
+func _shrink_warm_effect(node: Node) -> void:
+	if node is MeshInstance3D:
+		var material := node.material_override as ShaderMaterial
+		if not material or not material.shader or material.shader.resource_path != "res://levels/liuchiyu/shaders/oil_star_glow.gdshader":
+			return
+	elif not node is CPUParticles3D:
+		return
+	if not node.mesh is QuadMesh:
+		return
+	var quad := node.mesh.duplicate() as QuadMesh
+	quad.size = Vector2.ONE * 0.0005
+	node.mesh = quad
+
 func _level_setup() -> void:
 	super()
+	camera.child_entered_tree.connect(_watch_warm_root)
 	_chapter_sfx = ChapterSfx.new()
 	_chapter_sfx.name = "ChapterSfx"
 	add_child(_chapter_sfx)
