@@ -72,6 +72,8 @@ func cast(bt, p: Vector3) -> void:
 
 ## 閃電：一條從天上折下來的亮線，加一下閃光（只是畫面效果）
 func _bolt(bt, p: Vector3) -> void:
+	if bt.has_method("play_sfx"):
+		bt.play_sfx("thunder")
 	# 烏雲多高：戰局可以自己決定（例如劈火山的時候拉高，才不會擋住噴出來的岩漿球）
 	_ch = CLOUD_HEIGHT
 	if bt.has_method("thunder_cloud_height"):

@@ -1,0 +1,18 @@
+霧山楓燃原創音效
+
+本資料夾的 WAV 由本次開發以正弦波、固定種子的噪音及包絡合成，未使用外部錄音、歌曲或取樣。
+用途：風、雨、雷、滾石、倒樹、落水、火山、飛機、戰鬥、星星及勝敗提示。
+授權：CC0 1.0，可自由使用、修改及散布。
+格式：22,050 Hz、16-bit、單聲道 PCM；wind/rain/plane 為循環音效。
+
+原創配樂《楓下秋祭》｜D 小調、105 BPM、4/4 拍、16 小節循環
+  maple_breeze.wav　準備版：低音撥弦、木琴和鈴聲。
+  maple_festival.wav　開打版：同一主題加上竹笛、祭鼓、木梆和沙鈴。
+  兩版皆為本大關原創旋律及合成音色，未取樣其他關卡，授權同上。
+
+晚餐畫面專用音軌 dinner_short.ogg（不在上列 CC0 授權範圍）
+  來源：Toad singing Mori no Chiisana Restaurant (tiktok japanese song)
+  https://www.youtube.com/shorts/7_yA-EoMPb8
+  〈森の小さなレストラン〉作詞御徒町凧，作曲森山直太朗。
+  使用指定短片的音軌，轉為 Ogg Vorbis，去除片頭靜音、調整音量並於結尾淡出。
+  詞曲及錄音權利歸各權利人所有，未另取得散布授權。

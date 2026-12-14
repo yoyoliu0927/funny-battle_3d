@@ -377,6 +377,7 @@ func on_wind(p: Vector3, dir: Vector3, _dt: float) -> void:
 				if t.dir.dot(to_isle.normalized()) >= cos(deg_to_rad(BRIDGE_ANGLE)):
 					t.bridge = true
 					t.dir = to_isle.normalized()        # 算搭上了：樹就正正地倒在礁石的正上方，一眼看得出來有中
+			play_sfx("wood")
 			log_event("枯樹被風吹倒了")
 
 func _level_step(dt: float) -> void:
@@ -397,6 +398,7 @@ func _step_gate_tree(dt: float) -> void:
 	if _gate.fall < 1.0:
 		return
 	_gate.done = true
+	play_sfx("wood")
 	var a: Vector3 = world.gate_rock_top()
 	var d: Vector3 = world.gate_tree_dir()
 	noise_at(a + d * 5.0)
@@ -501,6 +503,7 @@ func _step_trees(dt: float) -> void:
 		if t.fall < 1.0:
 			continue
 		t.done = true
+		play_sfx("wood")
 		# 樹幹砸到地上：從樹根沿著倒的方向 TREE_H 公尺這一條，兩邊 CRUSH_WIDTH 以內的人都被壓到
 		var a: Vector3 = t.pos
 		var d: Vector3 = t.dir

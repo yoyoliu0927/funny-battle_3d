@@ -58,5 +58,7 @@ func _night(bt, on: bool) -> void:
 	var w = bt.world
 	if w == null or w.get("night") == null or w.night == on:
 		return
+	if bt.has_method("play_sfx"):
+		bt.play_sfx("night")
 	w.night = on
 	w._apply_time()

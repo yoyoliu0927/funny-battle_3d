@@ -136,6 +136,7 @@ func _tick_enemy(f: Fighter, dt: float) -> void:
 		if k >= 1.0:
 			f.air = 0.0
 			f.data["landed"] = true
+			play_sfx("stone")
 			noise_at(f.pos)
 			log_event("%s從飛機上跳下來，落地了" % f.name)
 			aggro(f)
@@ -528,6 +529,7 @@ func on_thunder(p: Vector3) -> void:
 		mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		fx_root.add_child(mark)
 		_bombs.append({"pos": vt + Vector3(0.0, 0.6, 0.0), "vel": Vector3(0.0, float(up), 0.0), "t": 0.0, "node": node, "mark": mark})
+	play_sfx("eruption")
 	log_event("雷劈進火山口，噴出岩漿塊")
 
 ## 雷劈在湖上：水會導電，站在湖水裡的人直接被電倒，盔甲騎士也一樣
@@ -773,6 +775,8 @@ func _knight_can_hurt(f: Fighter) -> bool:
 
 ## 一顆岩漿球落地：附近的人被燙到；掉在地上留一灘岩漿，掉進湖水裡就凝固成一堆鵝卵石
 func _land(at: Vector3) -> void:
+	if not _over_water(at):
+		play_sfx("eruption")
 	noise_at(at)
 	var n := 0
 	for f in enemies:
@@ -847,6 +851,7 @@ func _lake_y() -> float:
 
 ## 岩漿掉進湖裡：凝固成一堆圓圓的鵝卵石，露出水面，可以踩
 func _make_stone(at: Vector3) -> void:
+	play_sfx("splash")
 	var top := _lake_y() + STONE_TOP
 	var node := Node3D.new()
 	var r := RandomNumberGenerator.new()
@@ -1096,6 +1101,8 @@ func _tick_boss_bar() -> void:
 	_boss_bar.set_values(knight.ratio() if knight.alive() else 0.0, knight.chip)
 
 func _level_visuals() -> void:
+	if _chapter_sfx:
+		_chapter_sfx.set_plane(phase == Phase.RUNNING and _drop_t >= 0.0 and _drop_t <= PLANE_TIME)
 	_tick_boss_bar()
 	super()
 	if not world.has_method("volcano_set"):
