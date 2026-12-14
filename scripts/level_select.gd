@@ -42,7 +42,7 @@ extends Node3D
 ##       背景音樂是音檔：主島、世界地圖、主題島都放 Porch Swing Days（見 _tick_bgm），標題畫面另外放 first_light_particles。
 ##       右上角的喇叭按鈕（或按 V）開關聲音；關掉的是整個遊戲的聲音（Master），設定存在 user://settings.cfg，下次開遊戲還記得。
 ## 選單：按 P 打開（畫面上沒有按鈕），跟戰局的暫停選單同一個（scripts/ui/pause_menu.gd）：
-##       繼續、時間、聲音、畫質（預設「自動」照電腦效能調；也可以選高／中／低，規則在 scripts/web_perf.gd）、操作說明，網頁版多一列全螢幕。
+##       繼續、時間、聲音、切換主題曲、畫質（預設「自動」照電腦效能調；也可以選高／中／低，規則在 scripts/web_perf.gd）、操作說明，網頁版多一列全螢幕。
 ## 開發用：命令列加 -- --mapshots=<資料夾>，會把世界地圖和每一格各截一張圖然後關掉。
 
 const Progress := preload("res://scripts/progress.gd")
@@ -337,7 +337,7 @@ var _tod_presets: Array = []
 var _tod_slider := Rect2()
 var _tod_drag := false
 var _time_rect := Rect2()    # 右上角時間按鈕在畫面上的位置
-var _menu: PauseMenu = null  # 按 P 打開的選單（繼續、時間、聲音、畫質、操作說明），第一次打開才做
+var _menu: PauseMenu = null  # 按 P 打開的選單（繼續、時間、聲音、切換主題曲、畫質、操作說明），第一次打開才做
 var _hub_build := false      # 正在蓋主島：_spawn_fit 要登記障礙
 var _hub_blocks: Array = []  # 主島的障礙 [節點, 半徑, 世界座標偏移]
 var _hero_tilt: Node3D       # 家豪（中間那層：世界地圖上往後仰，從上面看得到臉）
@@ -649,10 +649,11 @@ func _title_music_tick(dt: float) -> void:
 ## 慢的電腦畫面一忙音樂就斷斷續續（無頭 Chrome 降速 4 倍實測：每 3 秒只放得出 2 秒）。
 ## 也不要用暫停來關掉：網頁版 sample 每次「暫停 → 繼續」，瀏覽器都要重新接上整首歌的音訊緩衝，
 ## 會卡一下（降速 4 倍實測 120～270 ms）；一直放著、要關就把音量調到聽不到（BGM_SILENT）
-const BGM_PATH := "res://assets/audio/porch_swing_days.ogg"
-const BGM_SONG_DB := -23.0       # 這首是混好音的完整歌曲，比原本程式合成的音樂盒大聲約 8 dB（RMS），調小讓聽起來差不多大
-const BGM_SILENT := -80.0        # 「聽不到」的音量（dB）
-static var _bgm_stream: AudioStream   # 讀一次就留著（換場景不用重讀、網頁版也不用重新解碼）
+const BGM_PATHS := ["res://assets/audio/porch_swing_days.ogg", "res://assets/audio/evening_breeze_66.ogg"]
+const BGM_GAINS := [-23.0, -18.9]  # 新曲比原曲低 4.1 LU，補償兩首歌的音量差
+const BGM_SILENT := -80.0
+static var _bgm_streams := {}  # 第一次選到才解碼，換場景後重用
+static var _bgm_index := -1
 static var _bgm_pos := 0.0       # 上次放到第幾秒
 var _bgm: AudioStreamPlayer
 var _bgm_in_db := 0.0            # 淡入：標題音樂收掉、DJ 表演結束之後從 -40 慢慢回到 0
@@ -660,7 +661,7 @@ var _bgm_hold := false           # 先不要放背景音樂（第一次玩：標
 
 ## 每一格：標題音樂在放、要接開場劇情、DJ 台在表演的時候調成聽不到（還是在放，見上面），其他時候放出來
 func _tick_bgm(dt: float) -> void:
-	if _bgm == null:
+	if _bgm == null or _bgm.stream == null:
 		return
 	var dj: bool = _dj != null and _dj.active
 	if dj:
@@ -668,7 +669,7 @@ func _tick_bgm(dt: float) -> void:
 	else:
 		_bgm_in_db = move_toward(_bgm_in_db, 0.0, dt * 20.0)
 	var on: bool = _bgm_free() and not _bgm_hold and not dj
-	var v := BGM_SONG_DB + _bgm_in_db if on else BGM_SILENT
+	var v: float = BGM_GAINS[_bgm_index] + _bgm_in_db if on else BGM_SILENT
 	if absf(_bgm.volume_db - v) > 0.01:  # 有變才設（網頁版每設一次都要叫瀏覽器改一次）
 		_bgm.volume_db = v
 	if not _bgm.playing:
@@ -2883,18 +2884,28 @@ func _build_audio() -> void:
 		_snd[id] = p
 		if p.stream == null:
 			_snd_todo.append(id)
-	# 背景音樂（見 _tick_bgm）：音檔讀一次就留著。什麼時候放出聲音交給 _tick_bgm
-	if _bgm_stream == null and ResourceLoader.exists(BGM_PATH):
-		_bgm_stream = load(BGM_PATH) as AudioStream
-		if _bgm_stream != null and OS.has_feature("web"):
-			# 網頁版：趁開遊戲的載入畫面還蓋著，先把整首解碼交給瀏覽器（整場遊戲只做這一次，_bgm_stream 一直留著）。
-			# 不先做的話，第一次要放的那一下才解碼，會多卡一下
-			AudioServer.register_stream_as_sample(_bgm_stream)
-	if _bgm_stream != null:
-		_bgm = AudioStreamPlayer.new()
-		_bgm.stream = _bgm_stream
-		_bgm.volume_db = BGM_SILENT
-		add_child(_bgm)
+	_bgm = AudioStreamPlayer.new()
+	_bgm.process_mode = Node.PROCESS_MODE_ALWAYS  # 地圖暫停時仍能試聽
+	_bgm.volume_db = BGM_SILENT
+	add_child(_bgm)
+	_select_theme()
+
+func _select_theme() -> void:
+	var index := PauseMenu.theme_index
+	if not _bgm_streams.has(index):
+		var stream := load(BGM_PATHS[index]) as AudioStream
+		if stream == null:
+			PauseMenu.theme_index = maxi(_bgm_index, 0)
+			return
+		if OS.has_feature("web"):
+			AudioServer.register_stream_as_sample(stream)
+		_bgm_streams[index] = stream
+	if _bgm_index != index:
+		_bgm_index = index
+		_bgm_pos = 0.0
+	_bgm.stream = _bgm_streams[index]
+	if _menu != null and _menu.is_open:
+		_tick_bgm(0.0)  # 選單打開時地圖不會自己更新
 
 static func _synth(id: String) -> AudioStreamWAV:
 	match id:
@@ -2936,8 +2947,8 @@ func _play_detached(id: String) -> void:
 	p.finished.connect(p.queue_free)
 	p.play()
 
-## P：打開選單（跟戰局的暫停選單同一個；選項是繼續、時間、聲音、畫質、操作說明，網頁版多全螢幕）
-## 打開的時候主島整個停住（家豪、動畫、音樂），關掉接著動
+## P：打開選單（跟戰局的暫停選單同一個；選項是繼續、時間、聲音、切換主題曲、畫質、操作說明，網頁版多全螢幕）
+## 打開的時候主島整個停住（家豪、動畫；主題曲繼續播放），關掉接著動
 func _open_menu() -> void:
 	if _menu == null:
 		_menu = PauseMenu.new()
@@ -2953,6 +2964,7 @@ func _open_menu() -> void:
 		_menu.stage_root = cs if cs != null and cs.is_ancestor_of(self) else self   # 整個選關場景都停住（這個腳本掛在場景底下的 Map）
 		_menu.help_rows = _menu_help
 		_menu.picked.connect(_on_menu_picked)
+		_menu.theme_changed.connect(_select_theme)
 		add_child(_menu)
 	if not _menu.is_open:
 		_menu.open()
@@ -5245,7 +5257,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_T:
 				_tod_toggle()                # 時間面板
 			KEY_P:
-				_open_menu()                 # 選單（時間、聲音、畫質……）
+				_open_menu()                 # 選單（時間、聲音、切換主題曲、畫質……）
 			KEY_E:
 				# 隱藏按鍵（展示用，畫面上不提示）：Shift＋E 不用全破就直接播結局，播完回到這裡
 				if ev.shift_pressed:
