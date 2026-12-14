@@ -644,7 +644,7 @@ func _title_music_tick(dt: float) -> void:
 ## 匯入時設成循環。主島農莊、世界地圖、主題島都放這首（按 M、換島都不換歌）；關卡裡是各大關自己的音樂，不歸這裡管。
 ## 換場景（商店、手帳、關卡）回來，從上次放到的地方接著放。主島 DJ 台表演時先關掉，DJ 結束再慢慢回來。
 ## 網頁版用預設的 sample 播放（瀏覽器自己放，遊戲卡住也不會斷音），但第一次播之前要把整首歌解碼成 PCM 交給瀏覽器，
-## 所以在開遊戲的載入畫面後面先做好（_build_audio 的 register_stream_as_sample）。
+## 所以在開遊戲的載入畫面後面先做好（_select_theme 的 register_stream_as_sample）。
 ## 不要改成串流播放（PLAYBACK_TYPE_STREAM）：網頁版沒有執行緒，串流要主執行緒邊玩邊解碼，
 ## 慢的電腦畫面一忙音樂就斷斷續續（無頭 Chrome 降速 4 倍實測：每 3 秒只放得出 2 秒）。
 ## 也不要用暫停來關掉：網頁版 sample 每次「暫停 → 繼續」，瀏覽器都要重新接上整首歌的音訊緩衝，
@@ -672,8 +672,6 @@ func _tick_bgm(dt: float) -> void:
 	var v: float = BGM_GAINS[_bgm_index] + _bgm_in_db if on else BGM_SILENT
 	if absf(_bgm.volume_db - v) > 0.01:  # 有變才設（網頁版每設一次都要叫瀏覽器改一次）
 		_bgm.volume_db = v
-	if not _bgm.playing:
-		_bgm.play(_bgm_pos)
 	if _bgm.playing:
 		_bgm_pos = _bgm.get_playback_position()
 
@@ -2887,25 +2885,36 @@ func _build_audio() -> void:
 	_bgm = AudioStreamPlayer.new()
 	_bgm.process_mode = Node.PROCESS_MODE_ALWAYS  # 地圖暫停時仍能試聽
 	_bgm.volume_db = BGM_SILENT
+	_bgm.finished.connect(_restart_theme)
 	add_child(_bgm)
 	_select_theme()
 
 func _select_theme() -> void:
 	var index := PauseMenu.theme_index
 	if not _bgm_streams.has(index):
-		var stream := load(BGM_PATHS[index]) as AudioStream
+		var stream := load(BGM_PATHS[index]) as AudioStreamOggVorbis
 		if stream == null:
 			PauseMenu.theme_index = maxi(_bgm_index, 0)
 			return
 		if OS.has_feature("web"):
+			# 網頁版內建循環會回到這次續播的位置，可能只重複最後幾秒。
+			# 讓播放器送出 finished，交給 _restart_theme 從頭播放。
+			stream.loop = false
 			AudioServer.register_stream_as_sample(stream)
 		_bgm_streams[index] = stream
 	if _bgm_index != index:
 		_bgm_index = index
 		_bgm_pos = 0.0
 	_bgm.stream = _bgm_streams[index]
+	if _bgm_pos >= _bgm.stream.get_length():
+		_bgm_pos = 0.0
+	_bgm.play(_bgm_pos)
 	if _menu != null and _menu.is_open:
 		_tick_bgm(0.0)  # 選單打開時地圖不會自己更新
+
+func _restart_theme() -> void:
+	_bgm_pos = 0.0
+	_bgm.play()
 
 static func _synth(id: String) -> AudioStreamWAV:
 	match id:
