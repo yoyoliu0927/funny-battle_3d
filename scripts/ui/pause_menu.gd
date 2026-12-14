@@ -1,6 +1,6 @@
 extends CanvasLayer
 ## 暫停選單（戰局中按 Esc 或 P）。所有關卡共用（template），由 battle_base.gd 建立，各關不用做任何事。
-## 主島（選關畫面）按 P 打開的「選單」也是這個：選項換成 HUB_ITEMS（繼續、時間、聲音、畫質、操作說明），標題寫「選單」。
+## 主島（選關畫面）按 P 打開的「選單」也是這個：選項換成 HUB_ITEMS（繼續、時間、聲音、切換主題曲、畫質、操作說明），標題寫「選單」。
 ##
 ## 打開的時候：
 ##   - 整個小關場景停住：把場景根節點的 process_mode 設成「停用」，所以戰局（含各關自己覆寫的
@@ -33,6 +33,11 @@ signal opened
 signal closed
 ## 選了會離開選單的項目："resume"（繼續）、"restart"（重來）、"map"（回地圖）、"time"（時間，主島用）。選單已經先關好了才發
 signal picked(id: String)
+signal theme_changed
+
+# 只在這次遊戲中保留選曲，重新啟動時從原曲開始。
+static var theme_index := 0
+const THEME_NAMES := ["原版", "六十六號的晚風"]
 
 ## 主島（選關畫面）按 P 打開的選單：沒有重來、回地圖，多一列「時間」（選了會關掉選單、打開時間面板）
 const HUB_ITEMS := [
@@ -40,6 +45,7 @@ const HUB_ITEMS := [
 	{"id": "fullscreen", "text": "全螢幕", "key": "F"},
 	{"id": "time", "text": "時間", "key": "T"},
 	{"id": "sound", "text": "聲音", "key": "V"},
+	{"id": "theme", "text": "切換主題曲", "key": "N"},
 	{"id": "quality", "text": "畫質", "key": "Q"},
 	{"id": "help", "text": "操作說明", "key": "H"},
 ]
@@ -50,6 +56,7 @@ const ITEMS := [
 	{"id": "restart", "text": "重來", "key": "R"},
 	{"id": "map", "text": "回地圖", "key": "M"},
 	{"id": "sound", "text": "聲音", "key": "V"},
+	{"id": "theme", "text": "切換主題曲", "key": "N"},
 	{"id": "quality", "text": "畫質", "key": "Q"},
 	{"id": "help", "text": "操作說明", "key": "H"},
 ]
@@ -175,8 +182,10 @@ func _build() -> void:
 func _make_row(i: int) -> Control:
 	var it: Dictionary = items[i]
 	var row := PanelContainer.new()
-	row.custom_minimum_size = Vector2(ROW_W, 54)
+	row.custom_minimum_size = Vector2(ROW_W, 59 if it.id == "theme" else 54)
 	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	if it.id == "theme" and not theme_changed.has_connections():
+		row.tooltip_text = "回到地圖後播放選擇的主題曲"
 	row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 10)
@@ -190,7 +199,7 @@ func _make_row(i: int) -> Control:
 	h.add_child(mark)
 	var t := Label.new()
 	t.text = String(it.text)
-	t.label_settings = UIStyle.ls(26, UIStyle.INK)
+	t.label_settings = UIStyle.ls(18 if it.id == "theme" else 26, UIStyle.INK)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(t)
@@ -242,6 +251,8 @@ func _refresh() -> void:
 		(_marks[i] as Label).modulate.a = 1.0 if on else 0.0
 		if String(items[i].id) == "sound":
 			(_texts[i] as Label).text = "聲音：關" if AudioServer.is_bus_mute(0) else "聲音：開"
+		elif String(items[i].id) == "theme":
+			(_texts[i] as Label).text = "切換主題曲：" + THEME_NAMES[theme_index]
 		elif String(items[i].id) == "quality":
 			var wp := WebPerf.find(get_tree()) if is_inside_tree() else null
 			(_texts[i] as Label).text = "畫質：" + (String(wp.quality_label()) if wp else "自動")
@@ -324,6 +335,10 @@ func activate(i: int) -> void:
 			cf.load("user://settings.cfg")
 			cf.set_value("audio", "muted", muted)
 			cf.save("user://settings.cfg")
+			_refresh()
+		"theme":
+			theme_index = (theme_index + 1) % THEME_NAMES.size()
+			theme_changed.emit()
 			_refresh()
 		"quality":
 			# 換畫質（選單不關：後面的畫面馬上換，看得到差別）。
@@ -424,6 +439,8 @@ func _input(event: InputEvent) -> void:
 					_activate_id("map")
 				KEY_V:
 					_activate_id("sound")
+				KEY_N:
+					_activate_id("theme")
 				KEY_Q:
 					_activate_id("quality")
 				KEY_T:
