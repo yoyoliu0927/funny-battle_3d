@@ -38,6 +38,7 @@ var _last := {}
 var _next := 0
 var _weather := ""
 var _plane := false
+var _was_paused := false
 
 func _ready() -> void:
 	# 暫停時仍能把自己的音效暫停，不影響其他大關和 Master bus。
@@ -55,7 +56,8 @@ func _ready() -> void:
 		var clip := (SOUNDS[key] as AudioStreamWAV).duplicate() as AudioStreamWAV
 		clip.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		clip.loop_begin = 0
-		clip.loop_end = clip.data.size() / 2
+		# 循環終點用取樣幀數，壓縮後的位元組數不能直接換算。
+		clip.loop_end = roundi(clip.get_length() * clip.mix_rate)
 		voice.stream = clip
 		voice.volume_db = -60.0
 		add_child(voice)
@@ -123,15 +125,18 @@ func reset() -> void:
 
 func _process(dt: float) -> void:
 	var paused := get_tree().paused
-	if not paused:
-		_fade_music(dt)
-	for voice in _voices:
-		voice.stream_paused = paused
+	# 網頁版每次解除暫停都會重新啟動音效，只在暫停狀態改變時通知播放器。
+	if paused != _was_paused:
+		_was_paused = paused
+		for voice in _voices:
+			voice.stream_paused = paused
+		for voice in _loops.values():
+			voice.stream_paused = paused
+	if paused:
+		return
+	_fade_music(dt)
 	for key in _loops:
 		var voice: AudioStreamPlayer = _loops[key]
-		voice.stream_paused = paused
-		if paused:
-			continue
 		var active: bool = _plane if key == "plane" else _weather == key
 		var gain := move_toward(float(_gains[key]), 1.0 if active else 0.0, dt * 5.0)
 		_gains[key] = gain
