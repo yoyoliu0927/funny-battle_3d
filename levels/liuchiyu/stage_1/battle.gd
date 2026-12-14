@@ -33,6 +33,8 @@ const WHEEL_TIME := 1.1                 # 飛幾秒落地
 const WHEEL_CRUSH := 5.0                # 落地時砸到多大一圈（葉片很大）
 const WALK_SPEED := 5.0                 # 過關後家豪走去過橋的速度
 
+var _bridge_sounded := false
+
 var _rock: MeshInstance3D
 var _rock_pos := Vector2.ZERO           # 滾石現在在哪（x, z）
 var _rock_from := Vector2.ZERO
@@ -121,6 +123,7 @@ func _level_reset() -> void:
 	_reset_gadgets()
 
 func _reset_gadgets() -> void:
+	_bridge_sounded = false
 	_rock_pos = world.ROCK_HOME        # 一開始在東南邊的平台上（離第二、第三小關最遠的那一側）
 	_rock_rolling = false
 	_rock_hit.clear()
@@ -158,6 +161,7 @@ func on_wind(p: Vector3, dir: Vector3, dt: float) -> void:
 			_rock_to = _rock_pos + d2 * (2.0 * (BASIN_C - _rock_pos).dot(d2))
 			_rock_s = 0.0
 			_rock_rolling = true
+			play_sfx("stone")
 			_rock_hit.clear()
 			_rock_dir = Vector3(d2.x, 0.0, d2.y)
 			log_event("滾石被風吹動了")
@@ -168,6 +172,7 @@ func on_wind(p: Vector3, dir: Vector3, dt: float) -> void:
 		_mill_level += MILL_RATE * dt
 		if _mill_level >= MILL_NEED:
 			_mill_gone = true
+			play_sfx("wood")
 			_wheel_t = WHEEL_TIME
 			_wheel_land = Vector3(mp.x + dir.x * WHEEL_FLY, 0.0, mp.z + dir.z * WHEEL_FLY)
 			world.windmill_launch(_wheel_land, WHEEL_TIME)
@@ -202,6 +207,9 @@ func _level_step_ended(dt: float) -> void:
 				_end_closeup()
 
 func _step_gadgets(dt: float) -> void:
+	if not _bridge_sounded and world.bridge_ready():
+		_bridge_sounded = true
+		play_sfx("wood")
 	# 滾石：下坡越滾越快，上坡慢下來，到對面的平台就停住
 	if _rock_rolling:
 		var top: float = world.height_at(_rock_from.x, _rock_from.y)
@@ -215,6 +223,7 @@ func _step_gadgets(dt: float) -> void:
 		for f in enemies:
 			if f.alive() and not _rock_hit.has(f) and f.air < 0.5 and flat_dist(f.pos, cur) < ROCK_HIT:
 				_rock_hit.append(f)
+				play_sfx("stone")
 				f.hp = maxf(f.hp - ROCK_DAMAGE, 0.0)
 				f.data.erase("blind_t")
 				noise_at(cur)
@@ -255,6 +264,7 @@ func _step_gadgets(dt: float) -> void:
 			if bird.alive() and bird.air < 0.5 and flat_dist(bird.pos, _wheel_land) <= WHEEL_CRUSH:
 				log_event("風車的葉片砸到家豪")
 				hit_bird(minf(WHEEL_BIRD_DAMAGE, maxf(bird.hp - 1.0, 0.0)), true, _wheel_land)
+			play_sfx("wood")
 			noise_at(_wheel_land)        # 落地的巨響，還站著的人會聽到
 			if n == 0:
 				log_event("風車的葉片掉在地上，沒砸到人")

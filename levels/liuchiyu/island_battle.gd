@@ -4,6 +4,10 @@ extends "res://scripts/battle/battle_base.gd"
 ##   - 「眼睛進落葉」：風把葉子吹進敵人眼睛的那幾秒，他看不見、站在原地揉眼睛（見 items/wind_item.gd）
 ## 各小關的 battle.gd 覆寫 _next_stage() 回傳下一小關是第幾關（最後一關回傳 0）。
 
+const ChapterSfx := preload("res://levels/liuchiyu/sfx.gd")
+var _chapter_sfx: Node
+var _dinner_song: AudioStreamPlayer
+
 const BLIND_VISION := 0.9        # 看不見的時候，偵測扇形縮到多短
 const GodHands := preload("res://levels/liuchiyu/god_hands.gd")
 
@@ -104,6 +108,7 @@ func _collect_star(cut: bool) -> void:
 	if _star_done:
 		return
 	_star_done = true
+	play_sfx("star")
 	world.take_star(_stage_no())
 	_star_fx = 0.0
 	log_event("家豪拿到星星（%d / %d）" % [world.star_count(), world.STAR_TOTAL])
@@ -854,6 +859,8 @@ func _hold_tick(dt: float) -> void:
 	if _held_item != null and (not on or _held_item != it):
 		_held_item.hold_end(self)
 		_held_item = null
+	if _chapter_sfx:
+		_chapter_sfx.set_weather(it.id if on else "")
 	if hands:
 		hands.set_hold(it.id if on else "")
 	if not on:
@@ -1278,6 +1285,10 @@ const BIRD_HEARTS := 3
 
 func _level_setup() -> void:
 	super()
+	_chapter_sfx = ChapterSfx.new()
+	_chapter_sfx.name = "ChapterSfx"
+	add_child(_chapter_sfx)
+	phase_changed.connect(_sound_phase_changed)
 	if bird:
 		bird.max_hp = BIRD_HEARTS * HEART_HP
 		bird.hp = bird.max_hp
@@ -1985,6 +1996,8 @@ func _level_step_ended(dt: float) -> void:
 
 func _level_reset() -> void:
 	super()
+	if _dinner_song:
+		_dinner_song.stop()
 	_stun_t = 0.0
 	_held_item = null
 	for s in _sand:
@@ -2035,3 +2048,46 @@ func _tick_enemy(f: Fighter, dt: float) -> void:
 		f.set_state("patrol")
 		log_event(f.data.get("blind_end", "%s的眼睛好了" % f.name))
 		f.data.erase("blind_end")
+
+
+# ---------------------------------------------------------------- 本大關的音效
+
+func play_sfx(key: String) -> void:
+	if _chapter_sfx:
+		_chapter_sfx.play(key)
+
+# 倒下時保留原本的提示音。鏡頭切到晚餐桌時才唱，每次落敗只播一次。
+func _show_defeat() -> void:
+	var first_reveal := not defeat_shown
+	super()
+	if not first_reveal:
+		return
+	if not _dinner_song:
+		_dinner_song = AudioStreamPlayer.new()
+		_dinner_song.stream = preload("res://levels/liuchiyu/assets/audio/dinner_short.ogg")
+		_dinner_song.volume_db = -15.0
+		_dinner_song.process_mode = Node.PROCESS_MODE_PAUSABLE
+		add_child(_dinner_song)
+	_dinner_song.play()
+
+func _sound_phase_changed(value: String) -> void:
+	if _chapter_sfx == null:
+		return
+	_chapter_sfx.reset()
+	_chapter_sfx.set_music(value, outcome == "win")
+	if value == "running":
+		play_sfx("start")
+	elif value == "ended":
+		play_sfx("win" if outcome == "win" else "lose")
+
+func _hit_enemy(f: Fighter, dmg: float, from: Vector3) -> void:
+	var before := f.hp
+	super(f, dmg, from)
+	if f.hp < before:
+		play_sfx("peck")
+
+func hit_bird(dmg: float, heavy: bool, from: Vector3, by: Fighter = null) -> void:
+	var before := bird.hp
+	super(dmg, heavy, from, by)
+	if bird.hp < before:
+		play_sfx("hurt")
