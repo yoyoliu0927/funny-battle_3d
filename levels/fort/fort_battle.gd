@@ -1325,8 +1325,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if event.is_action_pressed("battle_start") and phase == Phase.ENDED and outcome == "win" and _win_card != null:
-		_win_continue()
+		# 先標記已處理：_win_continue() 可能直接換回地圖，換完這個節點就不在場景樹上、get_viewport() 是 null
 		get_viewport().set_input_as_handled()
+		_win_continue()
 		return
 	if event.is_action_pressed("battle_start"):
 		start()
@@ -2202,8 +2203,10 @@ func _tick_farmer(f: Fighter, dt: float) -> void:
 				_anim(f, "Walk", 0.7)
 		"look":
 			# 停下來左右張望（偵測區會跟著掃）
-			# 教學關的守衛不張望：一直盯著正前方，玩家才看得懂「從旁邊、背後過去就不會被看到」
-			f.yaw = f.look_yaw if int(world.get("stage")) == 0 else f.look_yaw + sin(f.t * 2.2) * 0.9
+			# 教學關和第 1 小關的守衛不張望：一直盯著正前方，玩家才看得懂「從旁邊、背後過去就不會被看到」。
+			#   第 1 小關兩個守衛都正對家豪直衝過來的方向：不放東西就會迎面撞上、各被踢一腳（2 顆心剛好輸）；
+			#   以前左右張望時，剛好轉開的那一下家豪會溜到旁邊偷襲，不放東西也可能贏
+			f.yaw = f.look_yaw if int(world.get("stage")) in [0, 1] else f.look_yaw + sin(f.t * 2.2) * 0.9
 			if f.t >= f.pause:
 				var n := f.route.size()
 				if f.loop:
