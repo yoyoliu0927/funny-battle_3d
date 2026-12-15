@@ -140,7 +140,8 @@ const WIND_SLIDE := 4.2         # 滑倒時被風吹著滑的速度
 const WIND_BARREL := 2.6        # 掉在地上的火藥桶被吹著滾的速度
 const WIND_ROCK := 6.0          # 巨石在風裡的加速度（比滾動阻力大，平地上也會被吹著滾）
 const CHEST_BONUS := 2          # 開寶箱：香蕉皮、巨石各多幾次（有次數限制的小關）
-const GOAL_STANDOFF := 4.5      # 沒有農夫可打時，家豪走到離最近的炮塔這麼遠就停下來（叫囂）
+const NEAR_GUARD := 2.5         # 指揮官關：還沒發現家豪的守衛離這麼近，家豪就先順手偷襲他
+const GOAL_STANDOFF := 4.5     # 沒有農夫可打時，家豪走到離最近的炮塔這麼遠就停下來（叫囂）
 const TURRET_FIRST := 2.5      # 開打後第一砲要等多久（第二座再晚一點）
 const SHELL_TIME := 1.0        # 砲彈飛行時間
 const SHELL_PEAK := 3.0
@@ -3424,14 +3425,17 @@ func _blast(p: Vector3, src: Fighter) -> void:
 # ------------------------------------------------------------------ 家豪
 
 func _nearest_farmer(from: Vector3) -> Fighter:
-	# 指揮官關：目標是指揮官，家豪直接往他走；路上被發現他的守衛追到身邊（4 公尺內）才回頭打
+	# 指揮官關：目標是指揮官，家豪直接往他走；但身邊有比指揮官近的守衛就先打——
+	#   發現家豪、追到 4 公尺內的；或是被飼料帶到旁邊（2.5 公尺內）還沒發現他的（順手偷襲）。
+	#   已經鎖定的那個守衛放寬到 4 公尺，免得他一走開家豪就掉頭。
 	if boss and boss.cone and boss.alive():
 		var near: Fighter = null
-		var nd := 4.0
+		var nd := _flat_dist(from, boss.pos)
 		for f in farmers:
-			if f.alive() and not f.is_boss and f.aggro:
+			if f.alive() and not f.is_boss:
 				var d := _flat_dist(from, f.pos)
-				if d < nd:
+				var sense := 4.0 if (f.aggro or f == bird.target) else NEAR_GUARD
+				if d < sense and d < nd:
 					nd = d
 					near = f
 		return near if near else boss
