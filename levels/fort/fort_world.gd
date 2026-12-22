@@ -75,7 +75,13 @@ const STAGES := {
 	2: {"towers": [Vector2(3.0, -11.0), Vector2(0.0, -3.0), Vector2(-10.0, -2.0)],
 		"cannons": [{"pos": Vector2(7.0, 5.0), "aim": Vector2(0.0, -3.0)}],
 		"chests": [Vector2(-3.0, -8.0), Vector2(11.0, -2.0)],
-		"routes": []},
+		# 一個守衛在城門和炮塔 B、C 之間的空地東西來回走：家豪一進門就會自己衝過去打他，
+		#   打鬥就發生在炮塔的射程裡。打不打倒他都可以，拿下三座炮塔就過關（fort_battle.gd 的勝利判定）
+		"routes": [
+			{"route": [Vector3(-6.0, 0, 4.0), Vector3(5.0, 0, 3.0)], "loop": false, "pause": 1.4}],
+		# 重生點：要塞後面北坡的稜線附近（炮塔 A 東北邊，高約 5 公尺）。倒下的守衛 1 秒後從這裡沿著山坡走下來
+		#   （fort_battle.gd 的 _tick_respawn）
+		"respawn": Vector2(7.9, -13.3)},
 	3: {"towers": [Vector2(7.0, -8.0), Vector2(33.0, 3.0)],
 		# 第二門大砲放在東院裡（跟指揮官高台同一個院子），砲口一開始就對著高台
 		"cannons": [{"pos": Vector2(-11.0, -6.0), "aim": Vector2(7.0, -8.0)},

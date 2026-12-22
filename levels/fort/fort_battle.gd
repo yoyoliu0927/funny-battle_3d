@@ -141,7 +141,6 @@ const WIND_BARREL := 2.6        # 掉在地上的火藥桶被吹著滾的速度
 const WIND_ROCK := 6.0          # 巨石在風裡的加速度（比滾動阻力大，平地上也會被吹著滾）
 const CHEST_BONUS := 2          # 開寶箱：香蕉皮、巨石各多幾次（有次數限制的小關）
 const NEAR_GUARD := 2.5         # 指揮官關：還沒發現家豪的守衛離這麼近，家豪就先順手偷襲他
-const GOAL_STANDOFF := 4.5     # 沒有農夫可打時，家豪走到離最近的炮塔這麼遠就停下來（叫囂）
 const TURRET_FIRST := 2.5      # 開打後第一砲要等多久（第二座再晚一點）
 const SHELL_TIME := 1.0        # 砲彈飛行時間
 const SHELL_PEAK := 3.0
@@ -248,7 +247,7 @@ const TUT_PAGES := [
 	{"id": "controls_more", "title": "其他按鍵", "controls": [["Space", "上升"], ["Shift", "下降"], ["Tab", "俯看全場"], ["R", "重試"], ["M", "回地圖"], ["H", "再看一次說明"]],
 		"body": "這些不用一開始就記住。\n\n用得到的時候，畫面下方會提示一次；忘了就按 H。"},
 	{"id": "auto", "title": "家豪會自己行動", "icon": preload("res://assets/ui/jiahao_portrait.png"),
-		"body": "不用畫路線，家豪會自己往最近的目標衝過去。
+		"body": "不用畫路線：家豪會自己去吃飼料、去打最近的人類。\n\n寶箱、梯子、大砲他不會自己去，要撒飼料把他引過去。
 
 其他的，玩玩看就知道了。"},
 	{"id": "feed", "title": "飼料", "clip": "feed", "keys": [["1", "選擇"], ["LMB", "對準地面撒下"]],
@@ -272,6 +271,9 @@ const TUT_PAGES := [
 		"body": "砲口前撒飼料，家豪會鑽進去。\n準心指哪裡，就射到哪裡。"},
 	{"id": "turret", "title": "炮塔",
 		"body": "塔頂的砲手看到家豪會開砲；地上出現紅圈就是要炸下來了，讓家豪動起來就躲得掉。\n\n在梯子腳下撒飼料，家豪會爬上去把砲手踢下去，炮塔就換邊幫你打人類。巨石也撞得倒炮塔。"},
+	# 只有三座炮塔有（fort_world.gd 的 STAGES 有 "respawn"）：一進關就跳
+	{"id": "respawn", "title": "守衛會一直回來",
+		"body": "這一關的守衛倒下後，會從後面山坡上的圈走下來。\n\n圈變紅、一閃一閃，就是他要回來了。打倒他不算數，拿下三座炮塔才過關。"},
 	{"id": "commander", "title": "指揮官", "icon": preload("res://assets/ui/napoleon.png"),
 		"body": "指揮官站在高台上，有 3 點血。在梯子腳下撒飼料，家豪吃完會爬上去。
 
@@ -1102,6 +1104,7 @@ func reset() -> void:
 		cannon_target = _default_cannon_target()
 	_fx_timed.clear()
 	_reset_chests()
+	_reset_respawn()
 	if _dash_line:
 		_dash_line.visible = false
 	if boss:
@@ -1885,9 +1888,12 @@ func _step(dt: float) -> void:
 		_tick_miracles(dt)
 		_tick_peels()
 		_tick_chests()
+		_tick_respawn(dt)
 		var commander_stage: bool = boss != null and boss.cone != null
 		if commander_stage and not boss.alive():
 			_end("win")   # 指揮官關：打倒指揮官就過關（守衛和炮塔可以不管）
+		elif not commander_stage and int(world.get("stage")) == 2 and towers_left() == 0:
+			_end("win")   # 三座炮塔：拿下三座就過關（場上的守衛可以不管）
 		elif not commander_stage and farmers.all(func(f): return not f.alive()) and (towers_left() == 0 or not _towers_required()):
 			_end("win")
 		elif not bird.alive():
@@ -3480,23 +3486,25 @@ func _tick_bird(dt: float) -> void:
 		_log("家豪從梯子上摔了下來")
 	if not b.state in ["fly", "cannon", "launch", "climb", "pclimb"]:
 		_apply_knockback(b, dt)
+	# 家豪只會自己追兩樣東西：飼料和人類。寶箱、梯子、大砲、炮塔都不會自己去，
+	#   要撒飼料把他引到那裡（吃到的那一刻才觸發，見下面 "feed"／"eat"）
 	var tgt := _nearest_farmer(b.pos)
 	if tgt == null:
-		tgt = _tower_goal(b.pos)   # 農夫都倒了（或這關沒有農夫）：走去最近的炮塔前面叫囂
+		tgt = _idle_goal(b.pos)   # 沒有人可打（這關沒有農夫，或都倒了）：待在原地東張西望，等飼料
 	b.target = tgt
-	if tgt == null:
-		return
 	var goal := tgt == _goal
 	var dist := _flat_dist(b.pos, tgt.pos)
-	# 飼料優先：不在出招、挨打、飛行中時，聞到飼料就跑去吃
+	# 飼料優先：不在出招、挨打、飛行中時，聞到飼料就跑去吃（沒有人可打時，整張地圖的飼料都聞得到）
 	if b.state in ["charge", "return", "feed", "linger", "hop", "land"] and not (b.state == "land" and b.t < 0.3):
-		var fi := _nearest_feed(b.pos, FEED_SENSE)
+		var fi := _nearest_feed(b.pos, INF if goal else FEED_SENSE)
 		if fi >= 0:
-			if b.state != "feed":
-				_log("家豪看到飼料，跑去吃")
+			if b.state != "feed" or fi != b.feed_target:
+				if b.state != "feed":
+					_log("家豪看到飼料，跑去吃")
 				b.t = 0.0   # 放棄的計時從開始走向飼料算起
-			elif fi != b.feed_target:
-				b.t = 0.0
+				# 遠處的飼料（沒有人可打時整張地圖都聞得到）：多給走過去的時間，不然還沒走到就放棄
+				var fd := _flat_dist(b.pos, feeds[fi].pos)
+				_feed_budget = FEED_GIVE_UP + maxf(fd - FEED_SENSE, 0.0) / (b.speed * 0.85)
 			b.feed_target = fi
 			b.state = "feed"
 	match b.state:
@@ -3512,7 +3520,7 @@ func _tick_bird(dt: float) -> void:
 		"feed":
 			if b.feed_target < 0 or b.feed_target >= feeds.size():
 				b.set_state("charge")
-			elif b.t > FEED_GIVE_UP:
+			elif b.t > _feed_budget:
 				# 走了好一陣子還是吃不到（被擋住）：放棄這一把，回去做原本的事
 				_log("家豪吃不到那把飼料，放棄了")
 				(feeds[b.feed_target].node as Node3D).queue_free()
@@ -3562,7 +3570,9 @@ func _tick_bird(dt: float) -> void:
 		"windup":
 			_face(b, tgt.pos)
 			if b.t >= b.windup:
-				if dist <= b.reach + 0.35 and tgt.alive():
+				if goal:
+					pass   # 「原地」不是真的人：沒有人可打就不出招
+				elif dist <= b.reach + 0.35 and tgt.alive():
 					if tgt.is_boss and tgt.cone:
 						_hit_commander(tgt)
 					elif not tgt.aggro:
@@ -3572,7 +3582,10 @@ func _tick_bird(dt: float) -> void:
 				b.set_state("recover")
 		"recover":
 			if b.t >= b.recover:
-				b.set_state("windup" if dist <= b.reach else "charge")
+				if goal:
+					b.set_state("linger")   # 打完了、沒有人可打：待在原地東張西望
+				else:
+					b.set_state("windup" if dist <= b.reach else "charge")
 		"hop":
 			if b.t >= 0.4:
 				b.set_state("charge")
@@ -3625,30 +3638,16 @@ func _tick_bird(dt: float) -> void:
 			elif dist <= tgt.reach + 0.5:
 				b.set_state("charge")
 
-## 沒有農夫可打時的目標：最近一座還沒拿下的炮塔前方（假的 Fighter，只用到位置）
+var _feed_budget := FEED_GIVE_UP   # 這一把飼料最多走幾秒（照距離算）
+
+## 沒有人可打時的目標：家豪自己站的地方（假的 Fighter，只用到位置）。
+## 以前會自己走去最近的炮塔前面叫囂，現在炮塔要靠飼料引過去（梯子腳下）或巨石、大砲
 var _goal := Fighter.new()
-func _tower_goal(from: Vector3) -> Fighter:
-	var best := -1
-	var bd := INF
-	for k in towers.size():
-		var t: Dictionary = towers[k]
-		if t.gun == null or t.state != "stand" or t.side != "enemy":
-			continue
-		var d := Vector2(from.x - t.pos.x, from.z - t.pos.y).length()
-		if d < bd:
-			bd = d
-			best = k
-	if best < 0:
-		return null
-	var tp: Vector2 = towers[best].pos
-	var away := Vector2(from.x - tp.x, from.z - tp.y)
-	away = away.normalized() if away.length() > 0.01 else Vector2(0, 1)
-	var spot := tp + away * GOAL_STANDOFF
-	_goal.name = "炮塔" + _tower_name(best)
+func _idle_goal(from: Vector3) -> Fighter:
+	_goal.name = "原地"
 	_goal.hp = 1.0
 	_goal.state = "idle"
-	# 叫囂的位置剛好落在寶箱、石頭上的話往外挪（不然家豪會一直往裡面鑽）
-	_goal.pos = _ground(world.clamp_play(_avoid(Vector3(spot.x, 0, spot.y), Vector3(spot.x, 0, spot.y), 0.4)))
+	_goal.pos = from
 	return _goal
 
 ## 這一小關要不要拿下炮塔才算過關：第 1 小關只要打倒兩個農夫（炮塔可以不管）
@@ -3822,6 +3821,95 @@ func _tick_chests() -> void:
 			_chest_used = true
 			_toast("打開寶箱！補滿血、冷卻清空" + ("、香蕉皮和巨石各 +%d" % CHEST_BONUS if bonus else ""), 2.4)
 	_chest_feed_at = null
+
+## 守衛重生（小關在 fort_world.gd 的 STAGES 裡有 "respawn" 才有，目前只有三座炮塔）：
+##   重生點固定在要塞後面的山坡上，地上一直有一個淡淡的圈標出來；
+##   守衛倒下後圈變成亮紅色、一閃一閃（預告），RESPAWN_DELAY 秒後他從那裡沿著坡走下來，走回自己的巡邏路線。
+##   重生的守衛不知道家豪在哪，要用紅色扇形重新發現。說明頁 "respawn" 一進關就會跳（只有這一關有）
+const RESPAWN_DELAY := 1.0
+const SPAWN_RING_SCALE := 0.6
+var _respawn_wait := {}            # 守衛 → 還要幾秒重生（倒下才開始倒數）
+var _descending := {}              # 剛重生、還在山坡上往下走的守衛（_walk 不把他推到坡腳）
+var _spawn_ring: MeshInstance3D
+var _spawn_dim_mat: StandardMaterial3D
+
+func _respawn_point() -> Variant:
+	var sp: Variant = world.STAGES.get(int(world.get("stage")), {}).get("respawn")
+	return null if sp == null else _ground(Vector3(sp.x, 0, sp.y))
+
+## reset() 叫：重生點的圈（第一次才建，之後只是收回淡淡的樣子）
+func _reset_respawn() -> void:
+	_respawn_wait.clear()
+	_descending.clear()
+	var at: Variant = _respawn_point()
+	if at == null:
+		return
+	if _spawn_ring == null:
+		_spawn_ring = _make_warn_ring()
+		_spawn_dim_mat = (_make_warn_ring_mat() as StandardMaterial3D)
+		_spawn_dim_mat.albedo_color = Color(1.0, 0.35, 0.25, 0.3)
+		var n := _ground_normal(at)
+		_spawn_ring.global_position = at + n * 0.1
+		_spawn_ring.quaternion = Quaternion(Vector3.UP, n)
+	_spawn_ring.material_override = _spawn_dim_mat
+	_spawn_ring.scale = Vector3.ONE * SPAWN_RING_SCALE
+	_spawn_ring.visible = true
+
+func _tick_respawn(dt: float) -> void:
+	var at: Variant = _respawn_point()
+	if at == null:
+		return
+	var pending := false
+	for f in farmers:
+		if f.alive() or f.reserve or f.is_boss:
+			continue
+		if not _respawn_wait.has(f):
+			_respawn_wait[f] = RESPAWN_DELAY   # 剛倒下：開始預告
+		_respawn_wait[f] -= dt
+		if _respawn_wait[f] <= 0.0:
+			_respawn_wait.erase(f)
+			_respawn_guard(f, at)
+		else:
+			pending = true
+	# 預告：有人要回來時圈變亮紅色、一閃一閃；沒有就是淡淡的標記
+	if _spawn_ring:
+		if pending:
+			_spawn_ring.material_override = _warn_mat
+			_spawn_ring.scale = Vector3.ONE * SPAWN_RING_SCALE * (1.0 + 0.25 * absf(sin(time * 9.0)))
+		else:
+			_spawn_ring.material_override = _spawn_dim_mat
+			_spawn_ring.scale = Vector3.ONE * SPAWN_RING_SCALE
+
+func _respawn_guard(f: Fighter, at: Vector3) -> void:
+	# 跟 reset() 裡每個人的重置一樣，只是位置換成重生點、直接開始巡邏
+	f.hp = f.max_hp
+	f.chip = 1.0
+	f.pos = at
+	f.kb_vel = Vector3.ZERO
+	f.air = 0.0
+	f.heavy = false
+	f.attack_n = 0
+	f.fled_half = false
+	f.detouring = false
+	f.steer_t = -1.0
+	f.chased = false
+	f.aggro = false
+	f.alert_t = -1.0
+	f.wp = 0                 # 先走回巡邏路線的起點
+	f.wp_dir = 1
+	f.struck = false
+	f.dud = false
+	f.exploded = false
+	f.has_bomb = true
+	if f.bomb:
+		f.bomb.visible = true
+	f.node.visible = true
+	f.yaw = _yaw_to(at, f.route[0])
+	_descending[f] = true
+	f.set_state("patrol")
+	_anim(f, "Walk", 0.7)
+	_puff(at + Vector3.UP * 0.4, Color(0.8, 0.75, 0.65, 0.6), 6, 0.4)
+	_log("%s從後面的山坡上走下來" % f.name)
 
 func _reset_chests() -> void:
 	_chests_open.clear()
@@ -4091,14 +4179,19 @@ func _land_cannon() -> void:
 
 # ------------------------------------------------------------------ 炮塔：開砲、爬梯子、佔領
 
+## 紅圈的材質（新的一份；炮塔共用 _warn_mat，重生點另外做一份淡的）
+func _make_warn_ring_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.no_depth_test = false   # 被建築、山坡擋住的部分看不到
+	m.render_priority = -1
+	m.albedo_color = Color(1.0, 0.2, 0.15, 0.85)
+	return m
+
 func _make_warn_ring() -> MeshInstance3D:
 	if _warn_mat == null:
-		_warn_mat = StandardMaterial3D.new()
-		_warn_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_warn_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_warn_mat.no_depth_test = false   # 被建築、山坡擋住的部分看不到
-		_warn_mat.render_priority = -1
-		_warn_mat.albedo_color = Color(1.0, 0.2, 0.15, 0.85)
+		_warn_mat = _make_warn_ring_mat()
 	var mi := MeshInstance3D.new()
 	var tm := TorusMesh.new()
 	tm.inner_radius = SHELL_BLAST - 0.12
@@ -4708,7 +4801,13 @@ func _walk(f: Fighter, target: Vector3, spd: float, dt: float) -> void:
 	# 身體轉向有速度上限：就算路線突然改變，人（和他腳下的偵測扇形）也是轉過去，不會一步之內甩到另一邊
 	f.yaw = _turn_toward(f.yaw, atan2(dir.x, dir.z), TURN_SPEED * dt)
 	var nxt := f.pos + dir * step
-	nxt = world.clamp_play(_avoid(f.pos, nxt, 0.5))
+	if _descending.has(f):
+		# 剛重生、還在山坡上往下走：不套 clamp_play（它會把坡上的點直接推到坡腳，看起來像瞬移）
+		nxt = _avoid(f.pos, nxt, 0.5)
+		if world.hill_bump(nxt.x, nxt.z) < world.HILL_WALK_LIMIT:
+			_descending.erase(f)   # 走到平地了，之後照一般規則
+	else:
+		nxt = world.clamp_play(_avoid(f.pos, nxt, 0.5))
 	nxt = _separate(f, nxt)
 	if _fence_crossing(f.pos, nxt) == null:
 		f.pos = _ground(nxt)
@@ -5633,6 +5732,7 @@ func _tut_pages() -> Array:
 		"bomber": crew.any(func(f): return f.kind == "bomber"),
 		"cannon": has_cannon,
 		"turret": towers.any(func(t): return t.gun != null),
+		"respawn": _respawn_point() != null,
 		"commander": boss != null and boss.cone != null,
 		"commander_rage": boss != null and boss.cone != null,
 		"wind": SKILLS.any(func(sk): return sk.id == "wind"),
