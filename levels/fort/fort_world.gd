@@ -61,16 +61,27 @@ const STAGES := {
 		"chests": [],
 		"routes": [
 			{"route": [Vector3(-4.0, 0, -2.3), Vector3(-4.0, 0, -2.0)], "loop": false, "pause": 9999.0}]},
-	1: {"towers": [Vector2(0.0, -4.0)],
-		"cannons": [{"pos": Vector2(-9.0, 3.0), "aim": Vector2(0.0, -4.0)}],
+	## 1 = 蹦！飛鴨飛鴨（家豪這關只有 2 顆心，見 fort_battle.gd 的 STAGE_BIRD_HP）：兩個守衛一前一後、站著盯著正前方（不張望，跟教學關一樣）。
+	##   前面的守衛在大砲西南邊，看著「城門 → 大砲」那條直線；後面的守衛在中庭東邊，面向城門。
+	##   不放東西：家豪先衝前面的守衛、再衝後面的，兩個各踢一腳 → 輸。直接在砲口前撒飼料：走直線被前面的看到 → 輸。
+	##   解法：用飼料帶家豪從城門往東、繞到後面守衛的背後、往北經過炮塔腳下、再往西回到大砲，
+	##   射到守衛頭上（或射上炮塔佔領，讓炮塔去轟守衛）。守衛只看紅色扇形，聽不到打鬥聲（fort_battle.gd 的 HEARING）
+	1: {"towers": [Vector2(6.5, -7.5)],
+		"cannons": [{"pos": Vector2(-9.0, 3.0), "aim": Vector2(6.5, -7.5)}],
 		"chests": [],
 		"routes": [
-			{"route": [Vector3(-8.0, 0, -3.5), Vector3(-5.5, 0, -7.0)], "loop": false, "pause": 1.4},
-			{"route": [Vector3(5.5, 0, -7.0), Vector3(8.0, 0, -3.5)], "loop": false, "pause": 1.4}]},
+			{"route": [Vector3(-11.4, 0, 5.56), Vector3(-11.0, 0, 5.5)], "loop": false, "pause": 9999.0},
+			{"route": [Vector3(4.3, 0, -0.3), Vector3(4.0, 0, 0.0)], "loop": false, "pause": 9999.0}]},
 	2: {"towers": [Vector2(3.0, -11.0), Vector2(0.0, -3.0), Vector2(-10.0, -2.0)],
 		"cannons": [{"pos": Vector2(7.0, 5.0), "aim": Vector2(0.0, -3.0)}],
 		"chests": [Vector2(-3.0, -8.0), Vector2(11.0, -2.0)],
-		"routes": []},
+		# 一個守衛在城門和炮塔 B、C 之間的空地東西來回走：家豪一進門就會自己衝過去打他，
+		#   打鬥就發生在炮塔的射程裡。打不打倒他都可以，拿下三座炮塔就過關（fort_battle.gd 的勝利判定）
+		"routes": [
+			{"route": [Vector3(-6.0, 0, 4.0), Vector3(5.0, 0, 3.0)], "loop": false, "pause": 1.4}],
+		# 重生點：要塞後面北坡的稜線附近（炮塔 A 東北邊，高約 5 公尺）。倒下的守衛 1 秒後從這裡沿著山坡走下來
+		#   （fort_battle.gd 的 _tick_respawn）
+		"respawn": Vector2(7.9, -13.3)},
 	3: {"towers": [Vector2(7.0, -8.0), Vector2(33.0, 3.0)],
 		# 第二門大砲放在東院裡（跟指揮官高台同一個院子），砲口一開始就對著高台
 		"cannons": [{"pos": Vector2(-11.0, -6.0), "aim": Vector2(7.0, -8.0)},
@@ -1098,7 +1109,7 @@ func _place_player() -> void:
 ## 進場的三個鏡頭（battle.gd 播）：入口推進 → 西南邊俯瞰 → 東北邊俯瞰
 func intro_shots() -> Array:
 	var c := Vector3(12.0, 0.0, -5.0) if east else Vector3(0.0, 0.0, -3.0)
-	var hint: String = ["提示：在守衛背後撒飼料，家豪會繞過去，從後面偷襲", "提示：在大砲口前撒飼料，把家豪射上炮塔", "提示：三座炮塔各有不同的拆法", "提示：趁指揮官看別處時讓家豪爬梯子偷襲，或用東院的大砲砸他；打掉兩點血他會發怒", "提示：按 4 用風把炮塔的砲口吹向守衛營地；或先放巨石，開打後用風把它吹去撞倒炮塔"][stage]
+	var hint: String = ["提示：在守衛背後撒飼料，家豪會繞過去，從後面偷襲", "提示：直接走去大砲會被守衛看到。用飼料帶家豪繞到守衛背後，再鑽進大砲", "提示：三座炮塔各有不同的拆法", "提示：趁指揮官看別處時讓家豪爬梯子偷襲，或用東院的大砲砸他；打掉兩點血他會發怒", "提示：按 4 用風把炮塔的砲口吹向守衛營地；或先放巨石，開打後用風把它吹去撞倒炮塔"][stage]
 	var g := Vector3(gate_pos.x, 0, gate_pos.y)
 	var out := Vector3(gate_dir.x, 0, gate_dir.y)
 	var sw := Vector3(-26, 24, 20) if not east else Vector3(-22, 32, 26)
