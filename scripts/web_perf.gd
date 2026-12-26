@@ -982,7 +982,8 @@ static func level_for(gpu: String, cores: int, mem: float, mobile: bool) -> int:
 	elif has.call(["nvidia", "geforce", "quadro", "rtx", "gtx"]):
 		lv = 0
 	elif has.call(["radeon", "amd"]):
-		lv = 1 if has.call(["vega", "radeon(tm) graphics", "radeon graphics"]) else 0   # AMD 內顯算普通
+		# AMD 內顯算普通：Vega、「Radeon Graphics」，和後來只寫型號的（610M、680M、780M、舊的 R5）。獨立顯卡才會寫 RX 或 Pro
+		lv = 0 if has.call([" rx ", "radeon pro"]) and not g.contains("vega") else 1
 	elif has.call(["apple m", "apple a1"]):
 		lv = 0                       # Apple M 系列
 	elif g.contains("intel"):

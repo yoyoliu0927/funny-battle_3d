@@ -15,6 +15,7 @@ extends "res://levels/ice/billiards_battle.gd"
 ## 工人：rusher(名字, 出生點, [衝刺路線點…])；守衛：guard(名字, 位置)。
 
 const UISkin := preload("res://scripts/ui/ui_style.gd")
+const WebPerf := preload("res://scripts/web_perf.gd")   # 只用來問現在的畫質等級（_line_turn）
 const BODY_K := 1.1            # 工人放大（畫面上角色要夠大）；Q 版小人含安全帽大約 2.9 公尺高
 const BIRD_WALK := 2.3         # 家豪走路的速度
 const BIRD_RUN := 4.5          # 擋路的人都解決了：家豪衝向籠子
@@ -2536,12 +2537,22 @@ func _process(dt: float) -> void:
 		var hat = f.data.get("snow_hat")
 		if hat and is_instance_valid(hat):
 			_wear_snow_head(f, hat as Node3D)
-	_draw_path()
-	_draw_routes()
-	_draw_placed_peels()
+	if _line_turn(0):
+		_draw_path()
+		_draw_placed_peels()
+	if _line_turn(1):
+		_draw_routes()
 	_late_tags()
 	_refresh_plates()
 	_direct_bubbles()        # 最後由總管統一收：同一時間最多幾個對話框、疊在一起只留重要的
+
+## 畫質「中」「低」、準備階段：地上的線（黃線、紅線、滑行預告）分兩組輪流，一格只重算一組，沒輪到的那組留著上一格畫好的。
+## 每一格全部重算要幾千個頂點，弱的筆電（CPU 6 倍降速）光這些就佔掉三分之一到一半的時間；準備時人都站著不動，晚一格看不出來。
+## 開打後、特寫、畫質高以上照舊每格都畫。which：0 黃線、放下的香蕉皮、瞄準的預告；1 敵人的紅線
+func _line_turn(which: int) -> bool:
+	if phase != Phase.PREPARE or WebPerf.level(get_tree()) < 2:
+		return true
+	return Engine.get_process_frames() % 2 == which
 
 func _draw_path() -> void:
 	var im := _path_line.mesh as ImmediateMesh
@@ -2847,6 +2858,8 @@ func peel_outcome(p: Vector3, skip = null) -> Array:
 
 ## 預告只在「準備階段、手上拿香蕉皮、準心在紅線上」才出現；開打後不畫
 func _update_slide_preview() -> void:
+	if not _line_turn(0):
+		return
 	var im := _lines.mesh as ImmediateMesh
 	im.clear_surfaces()
 	var results: Array = []

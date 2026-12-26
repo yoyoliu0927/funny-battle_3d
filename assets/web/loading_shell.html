@@ -1595,6 +1595,129 @@ body {
 	};
 	parsePack(FB_PACK);           // 網頁一打開就解（這時候在下載遊戲，主執行緒閒著）
 }());
+
+// ───── 每一格都要「等瀏覽器的繪圖行程」的兩個 WebGL 查詢，改成自己記答案 ─────
+// WebGL 的指令平常丟出去就好，瀏覽器的繪圖行程在另一個核心上慢慢做，遊戲可以先算下一格。但「問問題」的指令要等前面
+// 排隊的指令全部做完才有答案，遊戲這段時間整個停住：兩邊本來可以同時做，變成一個做完才輪到另一個。
+// 引擎每一格剛好問兩次，答案其實都知道：
+//   checkFramebufferStatus：畫有用到深度的材質（海、霧）之前，問那張暫存畫布能不能用。畫布沒重建、沒換貼圖，答案不會變
+//   getParameter(SCISSOR_TEST)：把畫面交給網頁之前，問裁切有沒有開著。開關都是遊戲自己下的指令，記著就好
+// 顯示卡弱的 Windows 筆電最有差（繪圖行程還要轉成 Direct3D，排隊的指令最多）。答案跟真的問一樣，畫面不變
+(function () {
+	const getContext = HTMLCanvasElement.prototype.getContext;
+	let done = false;
+	HTMLCanvasElement.prototype.getContext = function (kind, attrs) {
+		const gl = getContext.call(this, kind, attrs);
+		if (!done && gl && kind === 'webgl2' && this.id === 'canvas') {
+			done = true;
+			remember(gl);
+		}
+		return gl;
+	};
+
+	function remember(gl) {
+		// 裁切開關（剛建好的 WebGL 是關的）
+		let scissor = false;
+		const enable = gl.enable;
+		const disable = gl.disable;
+		const getParameter = gl.getParameter;
+		gl.enable = function (cap) {
+			if (cap === gl.SCISSOR_TEST) {
+				scissor = true;
+			}
+			enable.call(gl, cap);
+		};
+		gl.disable = function (cap) {
+			if (cap === gl.SCISSOR_TEST) {
+				scissor = false;
+			}
+			disable.call(gl, cap);
+		};
+		gl.getParameter = function (p) {
+			return p === gl.SCISSOR_TEST ? scissor : getParameter.call(gl, p);
+		};
+
+		// 畫布（framebuffer）能不能用：問過「可以」的記著；它換了貼圖、或畫布用的貼圖重配或刪掉，就重新真的問一次
+		const okAt = new WeakMap();       // framebuffer → 問到「可以」的時候是第幾版
+		const canvasTex = new WeakSet();  // 當過畫布的貼圖（一般的貼圖每一格都有人重傳，跟畫布無關，不用管）
+		let version = 0;                  // 畫布用的貼圖有人重配、刪掉就加一
+		let drawFb = null;
+		let readFb = null;
+		const bound = (target) => (target === gl.READ_FRAMEBUFFER ? readFb : drawFb);
+		const bindFramebuffer = gl.bindFramebuffer;
+		gl.bindFramebuffer = function (target, fb) {
+			if (target !== gl.READ_FRAMEBUFFER) {
+				drawFb = fb;
+			}
+			if (target !== gl.DRAW_FRAMEBUFFER) {
+				readFb = fb;
+			}
+			bindFramebuffer.call(gl, target, fb);
+		};
+		const deleteFramebuffer = gl.deleteFramebuffer;
+		gl.deleteFramebuffer = function (fb) {
+			drawFb = drawFb === fb ? null : drawFb;
+			readFb = readFb === fb ? null : readFb;
+			deleteFramebuffer.call(gl, fb);
+		};
+		for (const n of ['framebufferTexture2D', 'framebufferTextureLayer', 'framebufferRenderbuffer']) {
+			const f = gl[n];
+			gl[n] = function (target) {
+				const fb = bound(target);
+				if (fb) {
+					okAt.delete(fb);
+				}
+				const tex = n === 'framebufferTexture2D' ? arguments[3] : arguments[2];
+				if (tex && n !== 'framebufferRenderbuffer') {
+					canvasTex.add(tex);
+				}
+				return f.apply(gl, arguments);
+			};
+		}
+		const BINDING = {
+			[gl.TEXTURE_2D]: gl.TEXTURE_BINDING_2D,
+			[gl.TEXTURE_3D]: gl.TEXTURE_BINDING_3D,
+			[gl.TEXTURE_2D_ARRAY]: gl.TEXTURE_BINDING_2D_ARRAY,
+		};
+		for (const n of ['texImage2D', 'texImage3D', 'texStorage2D', 'texStorage3D', 'copyTexImage2D', 'compressedTexImage2D', 'compressedTexImage3D']) {
+			const f = gl[n];
+			gl[n] = function (target) {
+				// 現在綁著哪張貼圖瀏覽器自己記得，問這個不用等繪圖行程（表裡沒有的都是立方體貼圖的某一面）
+				const tex = getParameter.call(gl, BINDING[target] || gl.TEXTURE_BINDING_CUBE_MAP);
+				if (tex && canvasTex.has(tex)) {
+					version++;
+				}
+				return f.apply(gl, arguments);
+			};
+		}
+		const deleteTexture = gl.deleteTexture;
+		gl.deleteTexture = function (tex) {
+			if (tex && canvasTex.has(tex)) {
+				version++;
+			}
+			deleteTexture.call(gl, tex);
+		};
+		for (const n of ['renderbufferStorage', 'renderbufferStorageMultisample', 'deleteRenderbuffer']) {
+			const f = gl[n];
+			gl[n] = function () {
+				version++;
+				return f.apply(gl, arguments);
+			};
+		}
+		const check = gl.checkFramebufferStatus;
+		gl.checkFramebufferStatus = function (target) {
+			const fb = bound(target);
+			if (fb && okAt.get(fb) === version) {
+				return gl.FRAMEBUFFER_COMPLETE;
+			}
+			const st = check.call(gl, target);
+			if (fb && st === gl.FRAMEBUFFER_COMPLETE) {
+				okAt.set(fb, version);
+			}
+			return st;
+		};
+	}
+}());
 		</script>
 		<script src="$GODOT_URL"></script>
 		<script>

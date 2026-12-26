@@ -2200,6 +2200,7 @@ func _tick_hud_misc(dt: float) -> void:
 			if d < fd:
 				fd = d
 				focus = f
+	_cone_env = [world.wall_segments, _sight_blockers()].hash()
 	for f in farmers:
 		_draw_cone(f, f == focus)
 	var up := 0
@@ -3020,17 +3021,18 @@ func sees_bird(f: Fighter) -> bool:
 	# 中間有牆、炮塔、建築擋住就看不到
 	return _sight_len(f.pos, atan2(to.x, to.y), d) >= d - 0.05
 
-## 視線從 from 往 a 方向（yaw）最遠看得到多遠：碰到城牆、還站著的炮塔、建築就停
-func _sight_len(from: Vector3, a: float, maxd: float) -> float:
+## 視線從 from 往 a 方向（yaw）最遠看得到多遠：碰到城牆、還站著的炮塔、建築就停。
+## walls、blockers：畫扇形時先挑好的「附近那幾個」（一個扇形要算 37 個方向）；不給就全部看
+func _sight_len(from: Vector3, a: float, maxd: float, walls = null, blockers = null) -> float:
 	var o := Vector2(from.x, from.z)
 	var dir := Vector2(sin(a), cos(a))
 	var best := maxd
 	var tip := o + dir * maxd
-	for seg in world.wall_segments:
+	for seg in (walls if walls != null else world.wall_segments):
 		var t := _seg_hit(o, tip, seg[0], seg[1])
 		if t >= 0.0:
 			best = minf(best, t * maxd)
-	for c in _sight_blockers():
+	for c in (blockers if blockers != null else _sight_blockers()):
 		var cen: Vector2 = c[0]
 		var r: float = c[1]
 		var oc := o - cen
@@ -3060,7 +3062,7 @@ func _sight_blockers() -> Array:
 
 func _make_cone() -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	mi.mesh = ImmediateMesh.new()
+	mi.mesh = ArrayMesh.new()
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -3073,66 +3075,105 @@ func _make_cone() -> MeshInstance3D:
 	world.add_child(mi)
 	return mi
 
+var _cone_key := {}      # 每個農夫的扇形上次是照什麼畫的（沒變就不重畫）
+var _cone_env := 0       # 這一格的牆、還站著的障礙物（變了的話扇形要重畫：炮塔倒了，視線就通了）
+
 ## 把偵測區畫成貼著地面的紅色扇形（紅 = 有攻擊範圍的感覺）；
-## 離家豪最近的那個填色比較明顯，其他只有淡淡的外框
+## 離家豪最近的那個填色比較明顯，其他只有淡淡的外框。
+## 站著不動的農夫不用每一格重畫：第四關 8 個扇形每格重算，一半以上的時間都花在這裡
 func _draw_cone(f: Fighter, focus := true) -> void:
 	if f.cone == null:
 		return
-	var im := f.cone.mesh as ImmediateMesh
-	im.clear_surfaces()
+	var im := f.cone.mesh as ArrayMesh
 	var show := f.alive() and not f.aggro and phase != Phase.ENDED and not (f.is_boss and f.state != "boss")
 	f.cone.visible = show
 	if not show:
+		if _cone_key.erase(f):
+			im.clear_surfaces()
 		return
+	# 上次畫完之後幾乎沒動（不到 4 公分、不到 1 度）就沿用（跟共用的 battle_base.gd 一樣）
+	var last: Variant = _cone_key.get(f)
+	if last != null and f.pos.distance_squared_to(last[0]) < 0.0016 and absf(angle_difference(f.yaw, last[1])) < 0.015 \
+			and last[2] == focus and last[3] == _cone_env:
+		return
+	_cone_key[f] = [f.pos, f.yaw, focus, _cone_env]
+	im.clear_surfaces()
 	var segs := 36
 	var rings := 8
-	# 每個方向看得到多遠（被牆、炮塔、建築擋住的地方扇形就缺一塊）
-	var reach := []
-	for k in segs + 1:
-		reach.append(_sight_len(f.pos, f.yaw - VISION_HALF + 2.0 * VISION_HALF * float(k) / segs, VISION_RANGE))
-	var pts := []
+	var row_n := segs + 1
+	# 只留扇形碰得到的牆和障礙物
+	var o := Vector2(f.pos.x, f.pos.z)
+	var walls: Array = world.wall_segments.filter(func(sg): return Geometry2D.get_closest_point_to_segment(o, sg[0], sg[1]).distance_to(o) <= VISION_RANGE + 0.1)
+	var blockers: Array = _sight_blockers().filter(func(c): return (c[0] as Vector2).distance_to(o) <= VISION_RANGE + float(c[1]) + 0.1)
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	verts.resize((rings + 1) * row_n)
+	cols.resize((rings + 1) * row_n)
+	for k in row_n:
+		var a := f.yaw - VISION_HALF + 2.0 * VISION_HALF * float(k) / segs
+		var sa := sin(a)
+		var ca := cos(a)
+		# 這個方向看得到多遠（被牆、炮塔、建築擋住的地方扇形就缺一塊）
+		var reach := _sight_len(f.pos, a, VISION_RANGE, walls, blockers)
+		for r in rings + 1:
+			var rad := minf(VISION_RANGE * float(r) / rings, reach)
+			var x := f.pos.x + sa * rad
+			var z := f.pos.z + ca * rad
+			verts[r * row_n + k] = Vector3(x, world.height_at(x, z) + 0.15, z)
 	for r in rings + 1:
-		var row := []
-		for k in segs + 1:
-			var a := f.yaw - VISION_HALF + 2.0 * VISION_HALF * float(k) / segs
-			var rad := minf(VISION_RANGE * float(r) / rings, reach[k])
-			var x := f.pos.x + sin(a) * rad
-			var z := f.pos.z + cos(a) * rad
-			row.append(Vector3(x, world.height_at(x, z) + 0.15, z))
-		pts.append(row)
-	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+		var c := Color(1.0, 0.1, 0.08, (0.2 if focus else 0.04) * (1.0 - 0.08 * r) * 1.4)
+		for k in row_n:
+			cols[r * row_n + k] = c
+	var idx := PackedInt32Array()
+	idx.resize(rings * segs * 6)
+	var w := 0
 	for r in rings:
-		var a0 := (0.2 if focus else 0.04) * (1.0 - 0.08 * r)
-		var a1 := (0.2 if focus else 0.04) * (1.0 - 0.08 * (r + 1))
-		var c0 := Color(1.0, 0.1, 0.08, a0 * 1.4)
-		var c1 := Color(1.0, 0.1, 0.08, a1 * 1.4)
 		for k in segs:
-			var a: Vector3 = pts[r][k]
-			var b: Vector3 = pts[r][k + 1]
-			var c: Vector3 = pts[r + 1][k]
-			var d: Vector3 = pts[r + 1][k + 1]
-			for v in [[a, c0], [c, c1], [d, c1], [a, c0], [d, c1], [b, c0]]:
-				im.surface_set_color(v[1])
-				im.surface_add_vertex(v[0])
-	im.surface_end()
+			var i := r * row_n + k
+			var c := i + row_n
+			idx[w] = i
+			idx[w + 1] = c
+			idx[w + 2] = c + 1
+			idx[w + 3] = i
+			idx[w + 4] = c + 1
+			idx[w + 5] = i + 1
+			w += 6
+	_cone_surface(im, verts, cols, idx)
 	# 邊框：外緣弧線和兩條側邊，用細長條畫，遠看也清楚
-	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	var edge := Color(1.0, 0.2, 0.15, 0.95 if focus else 0.45)
-	var border := []
+	var border := PackedVector3Array()
 	for r in rings + 1:
-		border.append(pts[r][0])
+		border.append(verts[r * row_n])
 	for k in range(1, segs + 1):
-		border.append(pts[rings][k])
+		border.append(verts[rings * row_n + k])
 	for r in range(rings - 1, -1, -1):
-		border.append(pts[r][segs])
+		border.append(verts[r * row_n + segs])
+	var ev := PackedVector3Array()
+	var ei := PackedInt32Array()
+	var up := Vector3(0, 0.02, 0)
 	for i in border.size() - 1:
-		var p0: Vector3 = border[i]
-		var p1: Vector3 = border[i + 1]
+		var p0 := border[i]
+		var p1 := border[i + 1]
 		var side := (p1 - p0).cross(Vector3.UP).normalized() * 0.07
-		for v in [p0 - side, p0 + side, p1 + side, p0 - side, p1 + side, p1 - side]:
-			im.surface_set_color(edge)
-			im.surface_add_vertex(v + Vector3(0, 0.02, 0))
-	im.surface_end()
+		var b := ev.size()
+		ev.append(p0 - side + up)
+		ev.append(p0 + side + up)
+		ev.append(p1 + side + up)
+		ev.append(p1 - side + up)
+		for q in [0, 1, 2, 0, 2, 3]:
+			ei.append(b + q)
+	var ec := PackedColorArray()
+	ec.resize(ev.size())
+	ec.fill(edge)
+	_cone_surface(im, ev, ec, ei)
+
+func _cone_surface(m: ArrayMesh, verts: PackedVector3Array, cols: PackedColorArray, idx: PackedInt32Array) -> void:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 
 func enemies_left() -> int:
 	return farmers.filter(func(f): return f.alive()).size()
