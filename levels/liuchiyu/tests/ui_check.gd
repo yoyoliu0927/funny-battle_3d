@@ -514,7 +514,7 @@ func _stage3() -> void:
 	bt.on_blinded(knight)
 	_check("豪王被沙子吹到說自己的台詞", bt._dialog.portrait == knight.portrait and bt._dialog.text.contains("頭盔"), "（%s）" % bt._dialog.text)
 	# 第三小關的第二顆星：用沙子讓豪王看不見；他會站著不動
-	_check("豪王被沙子吹到就拿到第二顆星", bt.goal_done(3, "feat") and String(bt._stage_goals()[1][0]) == "用沙子讓豪王看不見")
+	_check("豪王被沙子吹到就拿到第二顆星", bt.goal_done(3, "feat") and String(bt._stage_goals()[1][0]) == "讓豪王看不見")
 	var kp: Vector3 = knight.pos
 	knight.data["blind_t"] = 2.0
 	_tick(30)

@@ -14,7 +14,7 @@ const ICON := "神"
 const STARS_SCRIPT := "res://levels/liuchiyu/island_battle.gd"
 ## 小關（至少 3 個）。scene 寫相對於這個資料夾的路徑
 const STAGES := [
-	{"title": "第一小關：南岸", "desc": "吹沙地、吹風車、吹滾石，幫家豪打倒三個農夫。", "scene": "stage_1/stage.tscn"},
-	{"title": "第二小關：北岸", "desc": "雷劈枯樹、風吹倒樹，再砸倒石階前的守門員。", "scene": "stage_2/stage.tscn"},
-	{"title": "第三小關：高原", "desc": "用雷引爆火山，把岩漿球吹向農夫和豪王。", "scene": "stage_3/stage.tscn"},
+	{"title": "第一小關：南岸", "desc": "風不能直接吹人，那可以吹什麼？幫家豪打倒三個農夫。", "scene": "stage_1/stage.tscn"},
+	{"title": "第二小關：北岸", "desc": "多了雷。枯樹、水灘，還有兩個推都推不動的守門員。", "scene": "stage_2/stage.tscn"},
+	{"title": "第三小關：高原", "desc": "冒煙的火山、一座小湖，還有穿著盔甲的豪王。", "scene": "stage_3/stage.tscn"},
 ]

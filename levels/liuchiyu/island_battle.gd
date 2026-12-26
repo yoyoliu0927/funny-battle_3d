@@ -142,7 +142,7 @@ const STAR_WHERE := ["風車頂上", "外海的礁石上", "小湖中間的島�
 ##   第二小關：農夫踩進水灘的時候用雷劈那一灘，把他電倒（stage_2 的 on_thunder）
 ##   第三小關：吹南邊那塊沙地，讓剛落地的豪王看不見（他會站著揉眼睛，正好用岩漿球砸）。
 ##     用岩漿球砸豪王是過關一定要做的事，不拿來當星星；雷劈湖水電人試過，敵人幾乎不會走進湖裡，拿不到
-const FEATS := [["用沙子讓農夫看不見", "sand"], ["雷劈水灘電倒農夫", "pool"], ["用沙子讓豪王看不見", "sand_knight"]]
+const FEATS := [["用沙子讓農夫看不見", "sand"], ["讓農夫觸電", "pool"], ["讓豪王看不見", "sand_knight"]]
 
 ## 某件事發生了（ev = 事件名）：剛好是這一小關的第二顆星就記下來。跟場上的星星一樣，做到就算（輸了重來也還在）
 func feat_event(ev: String) -> void:
@@ -707,11 +707,23 @@ func _start_guide() -> void:
 	guide = IslandGuide.new()
 	guide.name = "IslandGuide"
 	add_child(guide)
-	guide.setup(self, _stage_no(), _guide_count())
+	guide.setup(self, _stage_no(), _guide_finds())
 
-## 這一小關總共教幾件事（紙條右邊的小點）
-func _guide_count() -> int:
-	return 0
+## 這一小關可以發現的事：[[名字, 發現了什麼], ...]（紙條右邊的格子）
+func _guide_finds() -> Array:
+	return []
+
+## 現在動得了的東西在哪裡（給線索的時候全部閃一下）
+func guide_spots() -> Array:
+	var out: Array = []
+	for k in _sand.size():
+		if _sand[k].cd <= 0.0 and flat_dist(_sand[k].pos, bird.pos) < 40.0:
+			out.append(_sand[k].pos + Vector3.UP * 0.3)
+	return out
+
+## 輸了的提示：第一次輸只給方向，再輸才講做法（第一次輸的時候 lost 還沒加上去）
+func _lost_tip(think: String, answer: String) -> String:
+	return "想一想：" + think if guide and int(guide.lost.get(_stage_no(), 0)) == 0 else "提示：" + answer
 
 ## 現在最該做的一件事（格式見 island_guide.gd）；沒有就回傳空的。各小關覆寫
 func guide_move() -> Dictionary:
@@ -1664,7 +1676,11 @@ func _target_under_pointer() -> Variant:
 		var pair := Geometry3D.get_closest_points_between_segments(o, end, base, base + Vector3.UP * float(t.h))
 		var gap := pair[0].distance_to(pair[1])
 		var rank := gap + 0.025 * (pair[1].y - base.y)
-		if gap <= float(t.r) and rank < score:
+		if gap > float(t.r):
+			continue
+		if guide and guide.points_at(base):       # 提示正在指的東西優先（不然視線穿過樹、落在後面的水灘，就變成點到水灘）
+			return base
+		if rank < score:
 			score = rank
 			best = base
 	return best
@@ -1800,7 +1816,7 @@ func blow_sand(p: Vector3) -> void:
 	log_event("風揚起沙地%d的沙" % [k + 1])
 	if phase != Phase.RUNNING:
 		return
-	guide_did("sand_boss" if guide and String(guide.now.get("id", "")) == "sand_boss" else "sand")
+	guide_did("sand_boss" if enemies.any(func(f): return f.kind == "knight" and f.alive() and flat_dist(f.pos, _sand[k].pos) <= SAND_REACH) else "sand")
 	for f in enemies:
 		if f.data.get("hidden", false) or not f.alive() or _sand_immune.has(f):
 			continue        # 還沒上場的人（例如還在飛機上的騎士）吹不到

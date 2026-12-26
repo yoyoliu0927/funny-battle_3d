@@ -90,12 +90,12 @@ func _night_targets() -> String:
 		_mark_night(world.volcano_top(), "火山口", true)
 		for pool in world.zone_pools(3):
 			_mark_night(pool.center + Vector3.LEFT * 3.5, "湖水", true)
-		return "雷　劈湖水電敵人，或劈火山口再按 2 吹岩漿球"
+		return "雷　劈得到的東西標起來了，按 2 換風"
 	for b in _bombs:
 		if not b.has("target"):
-			_mark_night(world.volcano_top(), "點這裡", false)
-			return "風　點火山口讓岩漿球落進湖裡" if _won() else "風　點火山口或岩漿球，自動攻擊敵人"
-	return "風　點沙地揚沙，或按 1 選雷劈火山口"
+			_mark_night(world.volcano_top(), "岩漿球", false)
+			return "風　岩漿球飄起來了"
+	return "風　吹得動沙地，按 1 換雷"
 
 func _glow_nodes() -> Array:
 	var out: Array = [[world.volcano_node(), true]]
@@ -309,13 +309,18 @@ func _knight_strike(f: Fighter) -> void:
 
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
-	return ["用雷點火山口，切換到風再點一次火山口，岩漿球就會飛向敵人。打贏後可用同樣的方式在湖裡鋪路。點沙地可讓附近敵人暫時看不見。敵人站在湖水裡的時候用雷劈湖，也能把他電倒。"]
+	return ["雷和風可以搭配著用。看看火山、湖水和沙地。豪王的盔甲擋得住大部分攻擊，但是不包括燙的。"]
 
 ## 最後一關過了：整個大關拿到幾顆星星（每一小關三顆：過關、用神蹟做到的事、場上那顆星星）
 ## 帶路（格式見 island_guide.gd）：雷劈火山口 → 換成風、再點一次火山口 → 岩漿球飛向敵人。
 ## 農夫、豪王都是同一招；打贏之後同樣兩步改成在湖裡鋪路拿星星
-func _guide_count() -> int:
-	return 6
+func _guide_finds() -> Array:
+	return [
+		["volcano", "雷會引爆火山"],
+		["lava", "風能把岩漿球吹向敵人"],
+		["sand_boss", "沙子鑽進頭盔，豪王也看不見"],
+		["lava_road", "岩漿碰到水，會變成石頭路"],
+	]
 
 func _start_points() -> Array:
 	return [world.volcano_top()]
@@ -323,8 +328,8 @@ func _start_points() -> Array:
 func guide_move() -> Dictionary:
 	if phase == Phase.PREPARE:
 		if _boss_phase:
-			return {}
-		return {"id": "start", "key": "Enter", "say": "開始", "why": "打倒 3 個農夫，還有最後出場的豪王。這一關靠火山"}
+			return {"id": "start", "key": "Enter", "say": "開始", "why": "農夫都解決了，這次直接對上豪王"}
+		return {"id": "start", "key": "Enter", "say": "開始", "why": "農夫後面還有豪王。先按住右鍵，看看這裡有什麼"}
 	var road := _won()
 	if road and (_star_done or not _bridge.is_empty()):
 		return {}
@@ -339,21 +344,27 @@ func guide_move() -> Dictionary:
 	if not _bombs.is_empty():
 		if _bombs[0].t < 0.45:
 			return {}
-		return {"id": "lava_road" if road else ("lava_boss" if _boss_phase else "lava"), "need": 6 if road else (2 if _boss_phase else 3), "item": "wind", "p": vt, "at": vt, "r": 3.0, "what": "火山口", "must": road, "alone": road,
+		return {"id": "lava_road" if road else "lava", "soon": true, "clue": "岩漿球又飄起來了，湖就在旁邊……" if road else "岩漿球飄在半空中！要送去哪裡？", "item": "wind", "p": vt, "at": vt, "r": 3.0, "what": "火山口", "must": road, "alone": road,
 			"hit": hit.bind("wind"), "why": "吹向湖裡，岩漿會變成石頭路" if road else "風會把岩漿球送到敵人頭上",
 			"ok": "飛過去了！", "see": 2.0, "also": [] if road else _foe_points(1)}
 	if not road:
 		var boss: bool = foe.kind == "knight"
 		var k := _best_sand()
 		if k >= 0 and boss and not goal_done(3, "feat"):
-			return _sand_move("sand_boss", k, "豪王靠過來了！沙子會讓他停下來揉眼睛", "豪王看不見了！")
+			return _sand_move("sand_boss", k, "豪王靠過來了！沙子會讓他停下來揉眼睛", "豪王看不見了！").merged({"clue": "豪王的頭盔只有一條細細的縫……"})
 		if foe.data.get("blind_t", 0.0) <= 0.0 and k >= 0 and not boss and _knows("lava") and not _knows("sand"):
-			return _sand_move("sand", k, "沙子飛進農夫的眼睛，他就看不見家豪", "農夫看不見了！")
-		return {"id": "volcano_boss" if boss else "volcano", "need": 2 if boss else 3, "item": "thunder", "p": vt, "at": vt, "r": 3.0, "what": "火山口",
+			return _sand_move("sand", k, "沙子飛進農夫的眼睛，他就看不見家豪", "農夫看不見了！").merged({"clue": "這裡也有沙地……"})
+		return {"id": "volcano_boss" if boss else "volcano", "clue": "豪王說盔甲擋得住大部分攻擊……那燙的呢？" if boss else "火山一直冒煙，好像碰一下就會爆……", "item": "thunder", "p": vt, "at": vt, "r": 3.0, "what": "火山口",
 			"hit": hit.bind("thunder"), "why": "豪王的盔甲怕熱，用岩漿砸他兩次" if boss else "用雷劈下去，岩漿球會噴出來",
-			"ok": "噴出來了！", "see": 0.5, "also": _foe_points(1)}
+			"ok": "噴出來了！", "see": 0.5, "also": _foe_points(1)}.merged({"again": "他還站著……再燙一次！"} if boss else {})
 	return {"id": "road", "item": "thunder", "p": vt, "at": vt, "r": 3.0, "what": "火山口", "must": true, "calm": true, "alone": true, "also": [_lake_center()],
-		"hit": hit.bind("thunder"), "why": "還有星星！同一招把岩漿送進湖裡，鋪路給家豪走", "ok": "噴出來了！", "see": 0.5}
+		"hit": hit.bind("thunder"), "clue": "星星在湖中間。岩漿碰到水，會變成什麼？", "why": "還有星星！同一招把岩漿送進湖裡，鋪路給家豪走", "ok": "噴出來了！", "see": 0.5}
+
+func guide_spots() -> Array:
+	var out := super()
+	out.append(world.volcano_top())
+	out.append(_lake_center() + Vector3.LEFT * 3.5)
+	return out
 
 func _win_line() -> String:
 	# 打贏最後一關的這一刻，「過關」就到手了
@@ -367,13 +378,13 @@ func _win_line() -> String:
 	return "過關！星星 %d / %d" % [n, total]
 
 func _prepare_hint() -> String:
-	return "準備中：開打後用雷劈火山口，再選風點一下火山口　按 Enter 開始"
+	return "準備中：按住右鍵，看看場上有什麼　按 Enter 開始"
 
 ## 輸了的時候的提示：打到豪王那一段就講豪王的弱點，不然講火山怎麼用
 func _defeat_tip() -> String:
 	if _boss_phase:
-		return "提示：豪王的盔甲怕熱：把岩漿球吹到他頭上；他走進湖裡的時候，用雷劈湖也行。"
-	return "提示：雷劈火山口噴出岩漿球，選風，再點一次火山口，岩漿球會自動飛向農夫。"
+		return _lost_tip("豪王說盔甲擋得住大部分攻擊，那燙的東西呢？", "豪王的盔甲怕熱：把岩漿球吹到他頭上；他走進湖裡的時候，用雷劈湖也行。")
+	return _lost_tip("火山好像碰一下就會爆。岩漿球飄起來的時候，能不能吹它？", "雷劈火山口噴出岩漿球，選風，再點一次火山口，岩漿球會自動飛向農夫。")
 
 # ---------------------------------------------------------------- 開場、重試
 
@@ -682,7 +693,7 @@ func on_wind(p: Vector3) -> void:
 		b["origin"] = b.pos
 		b["flight"] = 0.0
 		b["duration"] = clampf(flat_dist(b.pos, dest) / 16.0, 0.7, 1.6)
-		guide_did("lava_road" if _won() else ("lava_boss" if _boss_phase else "lava"))
+		guide_did("lava_road" if _won() else "lava")
 		return
 
 func _level_step(dt: float) -> void:

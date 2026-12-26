@@ -67,14 +67,30 @@ func _join_at() -> Dictionary:
 
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
-	return ["點一下沙地、滾石或風車就能起風。"]
+	return ["風不能直接吹人，要吹場上的東西。按住右鍵看看有哪些。"]
 
 ## 帶路（格式見 island_guide.gd）：先吹沙地，再吹風車，最後滾石；之後看誰打得到人就提哪一個
-func _guide_count() -> int:
-	return 5
+func _guide_finds() -> Array:
+	return [
+		["sand", "沙子飛進眼睛，農夫就看不見了"],
+		["mill", "風車的葉片吹得掉，會飛出去砸人"],
+		["rock", "滾石吹得動，會輾過整個盆地"],
+		["bridge", "樹倒下來，就是一座橋"],
+	]
 
 func _start_points() -> Array:
 	return [world.windmill_pos() + Vector3.UP * 4.0, _rock_spot()]
+
+func guide_spots() -> Array:
+	var out := super()
+	if not _won():
+		if not _rock_rolling:
+			out.append(_rock_spot())
+	elif _bolt_done:
+		out.append(world.dead_tree_pos() + Vector3.UP * 3.5)
+	if not _mill_gone:
+		out.append(world.windmill_pos() + Vector3.UP * 5.0)
+	return out
 
 func _rock_spot() -> Vector3:
 	return Vector3(_rock_pos.x, world.height_at(_rock_pos.x, _rock_pos.y) + ROCK_R * 0.85, _rock_pos.y)
@@ -83,7 +99,7 @@ func guide_move() -> Dictionary:
 	if phase == Phase.PREPARE:
 		if not _knows("peek"):
 			return {"id": "peek", "key": "右鍵", "say": "按住看看", "why": "會標出哪些東西可以用風去動"}
-		return {"id": "start", "key": "Enter", "say": "開始", "why": "幫家豪打倒 3 個農夫。風不能直接吹人，要吹場上的東西"}
+		return {"id": "start", "key": "Enter", "say": "開始", "why": "幫家豪打倒 3 個農夫。風不能直接吹人，那可以吹什麼？"}
 	if _won():
 		if not _star_done and not _mill_gone:
 			return _mill_move("star_mill", "星星在風車頂上，吹掉葉片就會掉下來", true)
@@ -91,7 +107,7 @@ func guide_move() -> Dictionary:
 			var c: Vector3 = world.dead_tree_pos()
 			return {"id": "bridge", "item": "wind", "p": c, "at": c + Vector3.UP * 3.5, "r": 2.4, "what": "枯樹", "must": true, "alone": true,
 				"hit": func() -> bool: return _held_id() == "wind" and world.tree_in_reach(_aim_p()),
-				"calm": true, "why": "吹倒它當橋，家豪就能過河去下一關", "ok": "橋搭好了！"}
+				"calm": true, "clue": "河過不去。岸邊那棵枯樹剛被雷劈過，好像快撐不住了……", "why": "吹倒它當橋，家豪就能過河去下一關", "ok": "橋搭好了！"}
 		return {}
 	if time < 0.6 or _foe_points(1).is_empty():
 		return {}
@@ -99,13 +115,13 @@ func guide_move() -> Dictionary:
 	var rock := not _rock_rolling and _rock_can_hit()
 	var tries: Array = []
 	if k >= 0:
-		tries.append(["sand", func(): return _sand_move("sand", k, "沙子飛進農夫的眼睛，他就看不見家豪", "農夫看不見了！").merged({"need": 2})])
+		tries.append(["sand", func(): return _sand_move("sand", k, "吹吹看沙地，會發生什麼事？", "農夫看不見了！").merged({"op": true})])
 	if not _mill_blown:
 		tries.append(["mill", func(): return _mill_move("mill", "葉片會飛出去，砸倒最近的農夫", false)])
 	if rock:
 		tries.append(["rock", func(): return {"id": "rock", "item": "wind", "p": Vector3(_rock_pos.x, 0.0, _rock_pos.y), "at": _rock_spot(), "r": ROCK_R + 0.4,
 			"what": "滾石", "hit": func() -> bool: return _held_id() == "wind" and Vector2(_aim_p().x, _aim_p().z).distance_to(_rock_pos) <= ROCK_GUST and _sand_at(_aim_p()) < 0,
-			"why": "它會滾過整個盆地，撞倒路上的農夫", "ok": "滾過去了！", "see": 2.4, "also": _foe_points(2)}])
+			"clue": "那顆大石頭圓滾滾的，正好對著他們……", "why": "它會滾過整個盆地，撞倒路上的農夫", "ok": "滾過去了！", "see": 2.4, "also": _foe_points(2)}])
 	for t in tries:
 		if not _knows(t[0]):
 			return t[1].call()
@@ -114,7 +130,7 @@ func guide_move() -> Dictionary:
 
 func _mill_move(id: String, why: String, calm: bool) -> Dictionary:
 	var c: Vector3 = world.windmill_pos()
-	return {"id": id, "item": "wind", "p": c, "at": c + Vector3.UP * 5.0, "r": 3.4, "what": "風車", "must": calm, "calm": calm,
+	return {"id": id, "item": "wind", "p": c, "at": c + Vector3.UP * 5.0, "r": 3.4, "what": "風車", "must": calm, "calm": calm, "clue": "星星卡在風車頂上……怎麼讓它掉下來？" if calm else "風車搖搖晃晃的，葉片好像快掉了……",
 		"hit": func() -> bool: return _held_id() == "wind" and flat_dist(_aim_p(), world.windmill_pos()) <= MILL_GUST and _sand_at(_aim_p()) < 0,
 		"why": why, "ok": "葉片飛出去了！", "see": 2.8, "also": _foe_points(1)}
 
@@ -126,14 +142,14 @@ func _rock_can_hit() -> bool:
 		return f.alive() and Geometry2D.get_closest_point_to_segment(q, _rock_pos, to).distance_to(q) < ROCK_HIT + 0.8)
 
 func _prepare_hint() -> String:
-	return "準備中：開打後點一下沙地、滾石或風車就能起風　按 Enter 開始"
+	return "準備中：按住右鍵，看看場上有什麼吹得動　按 Enter 開始"
 
 func _win_line() -> String:
 	return "把河邊的枯樹吹倒當橋。"
 
 ## 輸了的時候的提示：這一關只有風
 func _defeat_tip() -> String:
-	return "提示：風不能直接吹人。點沙地讓附近的農夫看不見，或點滾石、風車攻擊農夫。"
+	return _lost_tip("風不能直接吹人。場上還有什麼東西吹得動？", "點沙地讓附近的農夫看不見，或點滾石、風車攻擊農夫。")
 
 func _next_stage() -> int:
 	return 2

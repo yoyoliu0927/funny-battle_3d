@@ -1,7 +1,9 @@
 extends SceneTree
 ## 霧山楓燃「帶路」的自動檢查：一個完全沒玩過、只會照紙條做的玩家，三小關都要打得贏、三顆星都拿得到。
 ##   Godot --headless --audio-driver Dummy --path . -s res://levels/liuchiyu/tests/guide_check.gd
-## 只測某一關：-- --stage=2　玩家反應幾秒：-- --react=2.0　印出每一步：-- --log　按 X 跳過：-- --skip
+## 三種玩家（-- --style=…）：
+##   ask（預設）＝每一步都按 X 要到答案，再照著做　think＝只看線索、自己想通（不按 X）　wait＝不按 X 也想不通，只等提示自己升階，輸了就重來
+## 只測某一關：-- --stage=2　玩家反應幾秒：-- --react=2.0　印出每一步：-- --log
 ## 截圖：-- --shots=<資料夾>（不能加 --headless；每一步拍一張，瞄準好、按下去之前再拍一張）
 ## 真的把鏡頭轉到圈圈中央、按左鍵（不直接呼叫道具），所以也會量到「圈圈指的地方點下去有沒有用」。
 ## 全部通過印出 LIUCHIYU GUIDE: ALL PASS，結束代碼是 0。
@@ -75,8 +77,22 @@ func _play(n: int) -> void:
 	var blank_max := 0.0
 	var worst := 0.0             # 圈圈離畫面中心最遠多少（轉鏡頭要轉多少）
 	var hidden := []             # 鏡頭飛到了，圈起來的東西還是被擋住、看不到的步驟
-	var limit := 240.0
-	while real < limit and not bt.defeat_shown and not bt._leaving:
+	var limit := 300.0
+	var style := _arg("style", "ask")
+	var tries := 1
+	var asked := 0
+	while real < limit and not bt._leaving:
+		if bt.defeat_shown:
+			if style == "ask" or tries >= 4:
+				break
+			if _arg("log") != "":
+				print("   —— 第 %d 次輸了（戰局 %.1f 秒）" % [tries, bt.time])
+			g.tick(DT)                   # 讓它記下「輸了一次」
+			tries += 1
+			bt.reset()
+			held = 0.0
+			seen = ""
+			continue
 		real += DT
 		acc += DT * Engine.time_scale
 		while acc >= DT:
@@ -98,8 +114,8 @@ func _play(n: int) -> void:
 			seen = ""
 			continue
 		var m: Dictionary = g.now
-		if String(m.id) != seen:
-			seen = String(m.id)
+		if "%s%d" % [m.id, g.level()] != seen:
+			seen = "%s%d" % [m.id, g.level()]
 			held = 0.0
 			if _arg("log") != "":
 				print("   %6.1f 秒（戰局 %.1f）%s：%s" % [real, bt.time, seen, _strip_text(g)])
@@ -114,18 +130,27 @@ func _play(n: int) -> void:
 			if m.id == "peek":
 				g.did("peek")
 			elif m.id == "start":
-				if _arg("skip") != "":
-					g.skipped[n] = true
 				bt.start()
 			held = 0.0
 			continue
+		var known: bool = g.knows(String(m.id))      # 做過的事：看到「記得嗎？」就會了
+		if style == "ask" and g.level() < 3 and not known:
+			g.ask()
+			asked += 1
+			held = 0.0
+			seen = ""
+			continue
+		if style == "wait" and g.level() < 3 and not known:
+			continue
+		if style == "think" and g.level() < 3 and not known and held < react + 2.0:
+			continue                       # 看完線索，想兩秒
 		var k: int = bt.skill_index(m.item)
 		if bt.selected != k:
 			bt.select_skill(k)
-			held = react - 0.6           # 換好道具，再半秒多才按
+			held = react + 1.4           # 換好道具，再半秒多才按
 			continue
 		var cam: Camera3D = bt.player.get_node("Head/Camera3D") if bt.player.has_node("Head/Camera3D") else bt.camera
-		if g._off_screen(m.at) or bt.world.view_blocked(cam.global_position, m.at):
+		if g.level() == 3 and (g._off_screen(m.at) or bt.world.view_blocked(cam.global_position, m.at)):
 			hidden.append(seen)
 			if _arg("log") != "":
 				print("   看不到 %s：畫面外 %s，目標 %s，鏡頭 %s" % [seen, g._off_screen(m.at), m.at, cam.global_position])
@@ -133,6 +158,11 @@ func _play(n: int) -> void:
 				await _snap("%d_hidden_%s" % [n, seen])
 		worst = maxf(worst, rad_to_deg((-cam.global_basis.z).angle_to(m.at - cam.global_position)))
 		_aim(cam, m.at)
+		if not m.hit.call() and g.level() < 3:       # 還沒圈起來的時候瞄不到：那就再要一點提示
+			g.ask()
+			asked += 1
+			held = react * 0.5
+			continue
 		if not m.hit.call():
 			wrong += 1
 			if wrong < 6:
@@ -155,9 +185,9 @@ func _play(n: int) -> void:
 	for goal in bt._stage_goals():
 		marks.append(("★" if goal[1] else "☆") + goal[0])
 		stars += 1 if goal[1] else 0
-	var skip := _arg("skip") != ""
-	_check("第%d關照紙條做打得贏" % n, bt._won() or skip, "（%s，真實 %.0f 秒、戰局 %.1f 秒，家豪 %.1f/%.1f，點了 %d 下）" % [bt.outcome, real, bt.time, bt.bird.hp, bt.bird.max_hp, clicks])
-	_check("第%d關三顆星" % n, stars == 3 or skip, "　".join(marks))
+	_check("第%d關%s 玩家打得贏" % [n, style], bt._won(), "（第 %d 次，要了 %d 次提示，%s，真實 %.0f 秒、戰局 %.1f 秒，家豪 %.1f/%.1f，點了 %d 下）" % [tries, asked, bt.outcome, real, bt.time, bt.bird.hp, bt.bird.max_hp, clicks])
+	_check("第%d關三顆星" % n, stars == 3, "　".join(marks))
+	print("     發現 %d/%d" % [g.found(), g.finds.size()])
 	_check("第%d關圈圈中央都點得到" % n, wrong == 0, "點不到 %d 次" % wrong)
 	_check("第%d關圈起來的東西都看得到" % n, hidden.is_empty(), str(hidden))
 	print("     沒有指示最久 %.1f 秒；最多要轉 %.0f 度" % [blank_max, worst])
