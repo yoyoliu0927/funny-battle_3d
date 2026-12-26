@@ -56,6 +56,8 @@ const BOSS_SWEEP := 1.2        # 左右掃視的幅度（弧度）
 const BOSS_HIT_STUN := 0.9     # 被啄一下愣住的時間
 const BOSS_GUN_AIM := 0.6      # 第一階段：舉槍瞄準多久才開槍
 const BOSS_GUN_CD := 1.6       # 第一階段：開槍之後隔多久才能再開
+const BOSS_RELOAD_AFTER := 2   # 開了這麼多槍，家豪下次爬上高台時他剛好在裝子彈
+const BOSS_RELOAD := 3.2       # 裝子彈要多久（夠家豪走過去啄一下）
 const TOWER_RISE_TIME := 2.2   # 第二階段：炮塔從地底升起來要多久
 const BOMB_DROP_ROLL := 1.1    # 火藥桶滾出去多遠
 const KICK_DAMAGE := 2.0
@@ -1090,6 +1092,7 @@ func reset() -> void:
 			(t.node as Node3D).position.y = t.base_y - float(t.height) - 3.5
 	_boss_phase = 1
 	_gun_cd = 0.0
+	_boss_shots = 0
 	_bowl.clear()
 	_bowl_n.clear()
 	_bowl_best = 0
@@ -1408,6 +1411,8 @@ func _update_aim() -> void:
 		aim_point = world.ray_ground(camera.global_position, -camera.global_basis.z, 70.0)
 	if aim_point != null and tut != null:
 		aim_point = tut.snap(aim_point)   # 新手引導的圈圈有吸力（見 do_guide.gd）
+	if aim_point != null and hints != null:
+		aim_point = hints.snap(aim_point)
 
 # ------------------------------------------------------------------ 兩種視角（Tab）：家豪旁邊 ↔ 俯看全場（共用的 scripts/battle/view_toggle.gd）
 
@@ -1582,6 +1587,8 @@ func cast(i: int, p: Vector3) -> bool:
 			_spawn_rock(p)
 		"feed":
 			_spawn_feed(p)
+			if _out_of_reach(p):
+				_toast("太高了，家豪走不上去吃", 2.2)
 		"banana":
 			_spawn_peel(p)
 		"wind":
@@ -2425,6 +2432,7 @@ var _dash_dir := Vector3.FORWARD
 var _sweep_c := 0.0            # 指揮官掃視的中心方向
 var _boss_phase := 1           # 指揮官第幾階段（1 = 開槍，2 = 衝撞）
 var _gun_cd := 0.0
+var _boss_shots := 0           # 指揮官開了幾槍；以前每次爬上去都在同一個時機被嚇飛，爬幾次都碰不到他
 var _dash_left := 0.0
 var _dash_line: MeshInstance3D
 
@@ -2436,7 +2444,7 @@ func _commander_sees(f: Fighter) -> bool:
 	return _bird_on_plateau() and bird.state not in ["fly", "launch", "pclimb"] and sees_bird(f)
 
 func _commander_open(f: Fighter) -> bool:
-	return f.state in ["dizzy", "slip", "startled"]
+	return f.state in ["dizzy", "slip", "startled", "reload"]
 
 func _tick_commander(f: Fighter, dt: float) -> void:
 	_apply_knockback(f, dt)
@@ -2456,6 +2464,7 @@ func _tick_commander(f: Fighter, dt: float) -> void:
 			if f.t >= BOSS_GUN_AIM:
 				_boss_fire(f, _gun_sees(f))
 				_gun_cd = BOSS_GUN_CD
+				_boss_shots += 1
 				f.set_state("boss")
 				_sweep_c = f.yaw
 		"aim":
@@ -2493,6 +2502,11 @@ func _tick_commander(f: Fighter, dt: float) -> void:
 				f.shoot_cd = DASH_DIZZY
 				_log("%s衝了個空，頭暈了" % f.name)
 				_toast("指揮官頭暈了！快啄他", 1.4)
+		"reload":
+			# 低頭裝子彈：不看家豪、也推不開他，這時候啄得到
+			if f.t >= BOSS_RELOAD:
+				f.set_state("boss")
+				_sweep_c = f.yaw
 		"recover":
 			if f.t >= 0.8:
 				f.set_state("boss")
@@ -2775,7 +2789,15 @@ func _tick_pclimb() -> void:
 		b.air = 0.0
 		b.pos = _ground(Vector3(top.x, 0, top.y))
 		_log("家豪爬上了指揮官的高台")
-		_toast("家豪爬上高台了！", 1.4)
+		if _boss_phase == 1 and _boss_shots >= BOSS_RELOAD_AFTER:
+			_boss_shots = BOSS_RELOAD_AFTER - 1   # 之後每開一槍就要再裝一次
+			if boss.alive() and boss.state in ["boss", "gunaim"]:
+				boss.set_state("reload")
+				_anim(boss, "Idle_Gun")
+			_log("指揮官在裝子彈")
+			_toast("指揮官在裝子彈，就是現在！", 2.0)
+		else:
+			_toast("家豪爬上高台了！", 1.4)
 		b.set_state("charge")
 
 func _boss_fire(f: Fighter, hit: bool) -> void:
@@ -3606,7 +3628,7 @@ func _nearest_feed(from: Vector3, within: float) -> int:
 	var bd := within
 	for i in feeds.size():
 		var d := _flat_dist(from, feeds[i].pos)
-		if d < bd:
+		if d < bd and not _out_of_reach(feeds[i].pos):
 			bd = d
 			best = i
 	return best
@@ -3633,6 +3655,8 @@ func _tick_bird(dt: float) -> void:
 	var tgt := _nearest_farmer(b.pos)
 	if tgt == null:
 		tgt = _idle_goal(b.pos)   # 沒有人可打（這關沒有農夫，或都倒了）：待在原地東張西望，等飼料
+	elif _too_high(tgt):
+		tgt = _idle_goal(_ground(WAIT_BELOW))   # 指揮官在高台上、走不上去：到大砲和梯子中間等，不要一直頂著山壁走
 	b.target = tgt
 	var goal := tgt == _goal
 	var dist := _flat_dist(b.pos, tgt.pos)
@@ -3781,6 +3805,16 @@ func _tick_bird(dt: float) -> void:
 				b.set_state("charge")
 
 var _feed_budget := FEED_GIVE_UP   # 這一把飼料最多走幾秒（照距離算）
+
+## 指揮官關：家豪在台下、目標在高台上。走路上不去，要靠梯子或大砲（以前會一直頂著山壁走，永遠分不出勝負）
+const WAIT_BELOW := Vector3(24.5, 0.0, -2.5)   # 東院裡看得到大砲也看得到梯子的地方，指揮官的視線到不了
+func _too_high(f: Fighter) -> bool:
+	return f.is_boss and f.cone != null and world.has_method("in_east") and world.in_east(bird.pos.x, bird.pos.z) \
+		and world.on_plateau(f.pos.x, f.pos.z) and not world.on_plateau(bird.pos.x, bird.pos.z)
+
+## 飼料在高台上、家豪在台下：吃不到，先當作沒看到（爬上去之後就會去吃）
+func _out_of_reach(p: Vector3) -> bool:
+	return world.has_method("on_plateau") and world.on_plateau(p.x, p.z) and not world.on_plateau(bird.pos.x, bird.pos.z)
 
 ## 沒有人可打時的目標：家豪自己站的地方（假的 Fighter，只用到位置）。
 ## 以前會自己走去最近的炮塔前面叫囂，現在炮塔要靠飼料引過去（梯子腳下）或巨石、大砲
@@ -5224,6 +5258,13 @@ func _build_hud() -> void:
 	_tut = preload("res://scripts/ui/tutorial_popup.gd").new()
 	_tut.clip_dir = "res://levels/fort/assets/tutorial"
 	_tut.kicker_text = "新手教學"
+	_tut.hotkey_h = true               # H 開、H 也能關（網頁版的 Esc 會先被瀏覽器拿走）
+	_tut.can_open = func() -> bool:
+		if _intro_i >= 0 or _exit_t >= 0.0 or _cut_t >= 0.0 or defeat_shown:
+			return false
+		_tut.set_pages(_help_pages())
+		_show_first_hint(false)
+		return true
 	add_child(_tut)
 	# 純文字頁（機制說明沒有示範動畫）：共用卡片的右欄固定 330 寬，下面翻頁那一排比它寬，右半邊會空一大塊。
 	# 讓右欄撐滿卡片的寬度，字排得開、卡片也比較矮。有示範動畫的頁面不受影響（左框＋右欄本來就比翻頁那一排寬）
@@ -5464,7 +5505,7 @@ var _ko_t := -1.0
 
 const DEATH_TIPS := {
 	"kick": ["被正面發現了", "農夫會先踢正面衝過來的家豪。\n用飼料把家豪引到農夫的側面或背後，偷襲就能一下打倒。"],
-	"boss": ["被老闆打倒了", "老闆的槍瞄準時會停一下。\n趁他瞄準的空檔用神蹟讓家豪換位置，或從高處把家豪射過去。"],
+	"boss": ["被指揮官撞飛了", "指揮官衝過來之前，地上會先出現紅線。\n他只會直直衝，衝過頭就會頭暈。"],
 	"shell": ["被砲彈打中了", "炮塔瞄準家豪時，地上會出現紅圈。\n先拿下炮塔，或用飼料讓家豪離開紅圈。"],
 	"bomb": ["被炸飛了", "背火藥桶的農夫點火後會衝過來。\n搶在他點火前偷襲他，或讓家豪離他遠一點。"],
 	"rock": ["被自己的巨石撞到", "巨石不分敵我。\n放下去之前看清楚畫出來的滾動路線。"],
@@ -5931,6 +5972,7 @@ func start_tutorial() -> void:
 		return
 	_tut_seen = true
 	_start_guide()
+	_start_hints()
 
 const DoGuide := preload("res://levels/forest/do_guide.gd")
 var tut: DoGuide
@@ -5949,6 +5991,17 @@ func end_slow_motion(who: Object = null) -> void:
 	if _slow_by != null and _slow_by == who:
 		_slow_by = null
 		Engine.time_scale = 1.0
+
+## 卡關時的提示（輸過、或家豪自己走不下去才出現，見 fort_hints.gd）
+const FortHints := preload("res://levels/fort/fort_hints.gd")
+var hints: FortHints
+func _start_hints() -> void:
+	if hints != null or _scripted():
+		return
+	hints = FortHints.new()
+	hints.name = "FortHints"
+	add_child(hints)
+	hints.setup(self, int(world.get("stage")))
 
 func tut_on() -> bool:
 	return tut != null and tut.active()
@@ -6234,7 +6287,7 @@ const SKILL_TIPS := {
 
 ## 第一次選到某個神蹟：不暫停、不跳卡片，只提示一句
 func _explain_skill(id: String) -> void:
-	if _scripted() or tut_on() or _intro_i >= 0 or phase == Phase.ENDED:
+	if _scripted() or tut_on() or (hints != null and hints.level() > 0) or _intro_i >= 0 or phase == Phase.ENDED:
 		return
 	if _asked.has("skill_" + id):
 		return
