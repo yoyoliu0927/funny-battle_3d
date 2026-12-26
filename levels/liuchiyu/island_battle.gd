@@ -1770,6 +1770,7 @@ class AimMark extends Control:
 	const LIT := Color(1.0, 0.85, 0.3, 1.0)
 	const NO := Color(0.95, 0.2, 0.15)
 	const HERO := Color(0.25, 0.95, 0.35)
+	const ENEMY := Color("ff3d42")
 	const PIC_R := 21.0
 	var portrait: Texture2D
 	var blocked := false
@@ -1777,6 +1778,7 @@ class AimMark extends Control:
 	var arrow_on := false
 	var arrow_at := Vector2.ZERO
 	var arrow_dir := Vector2.RIGHT
+	var enemy_heads := PackedVector2Array()
 
 	var cursor := Vector2.ZERO
 
@@ -1796,7 +1798,20 @@ class AimMark extends Control:
 		arrow_dir = dir
 		queue_redraw()
 
+	func mark_enemies(heads: PackedVector2Array) -> void:
+		if heads != enemy_heads:
+			enemy_heads = heads
+			queue_redraw()
+
+	func _draw_marker(head: Vector2, color: Color) -> void:
+		var tip := head - Vector2(0, 7)
+		var shape := PackedVector2Array([tip + Vector2(-10, -8), tip, tip + Vector2(10, -8)])
+		draw_polyline(shape, EDGE, 9.0, true)
+		draw_polyline(shape, color, 5.0, true)
+
 	func _draw() -> void:
+		for head in enemy_heads:
+			_draw_marker(head, ENEMY)
 		var c := cursor
 		if blocked:
 			var a := 11.0
@@ -1819,12 +1834,8 @@ class AimMark extends Control:
 			draw_arc(c, r, 0.0, TAU, 48, col, W, true)
 			draw_circle(c, 4.8, EDGE)
 			draw_circle(c, 3.0, col)
-		# 俯視時家豪比較小，頭頂加一個綠色記號，和紅色的農夫分開。
 		if not arrow_on and arrow_at != Vector2.ZERO:
-			var tip := arrow_at - Vector2(0, 7)
-			var shape := PackedVector2Array([tip + Vector2(-10, -8), tip, tip + Vector2(10, -8)])
-			draw_polyline(shape, EDGE, 9.0, true)
-			draw_polyline(shape, HERO, 5.0, true)
+			_draw_marker(arrow_at, HERO)
 		if arrow_on:
 			var f := arrow_dir
 			var s := Vector2(-f.y, f.x)
@@ -1913,6 +1924,21 @@ func _tick_aim_mark() -> void:
 	_aim_mark.visible = not _exploring and not _hero_view.busy and not _camera_borrowed() and not defeat_shown
 	var pos := _aim_screen()
 	_aim_mark.point_at(pos)
+	# 用各種敵人的頭頂高度，讓紅箭頭跟著移動及跳躍，畫面外不另外指路。
+	var heads := PackedVector2Array()
+	var screen := get_viewport().get_visible_rect()
+	for f in enemies:
+		if not f.alive() or f.data.get("hidden", false) or not f.node.is_visible_in_tree():
+			continue
+		# 守門員戴著高帽，箭頭再抬高一些。
+		var hat := 0.7 if f.kind == "gate" else 0.0
+		var head: Vector3 = f.pos + Vector3.UP * (f.air + f.bar_y * FIGURE_SCALE + hat)
+		if camera.is_position_behind(head):
+			continue
+		var point := camera.unproject_position(head)
+		if screen.has_point(point):
+			heads.append(point)
+	_aim_mark.mark_enemies(heads)
 	_aim_mark.set_state(blocked, lit and not blocked, on, at, dir)
 
 func _input(event: InputEvent) -> void:

@@ -238,6 +238,7 @@ func _stage1() -> void:
 	var f = bt.enemies[0]
 	bt._pointer = bt.camera.unproject_position(f.pos + Vector3.UP)
 	_tick()
+	_check("三位農夫頭上都有紅箭頭", bt._aim_mark.enemy_heads.size() == 3)
 	_check("準心指著農夫變成紅色 ✕", bt._aim_mark != null and bt._aim_mark.blocked)
 	bt._pointer = vs * 0.1
 	_tick()
@@ -246,6 +247,7 @@ func _stage1() -> void:
 	var b: Vector3 = bt.bird.pos
 	bt._aim_camera(b + Vector3(0.0, 3.0, 4.0), b + Vector3(0.0, 1.0, 14.0))
 	_tick()
+	_check("鏡頭背後的敵人不顯示紅箭頭", bt._aim_mark.enemy_heads.is_empty())
 	_check("家豪在畫面外時邊上有箭頭", bt._aim_mark != null and bt._aim_mark.arrow_on)
 	bt._aim_camera(b + Vector3(0.0, 3.0, 8.0), b + Vector3(0.0, 0.5, 0.0))
 	_tick()
@@ -399,6 +401,7 @@ func _stage2_gift() -> void:
 	Engine.set_meta("liuchiyu_new_item", "thunder")
 	await _load(2)
 	_tick(10)
+	_check("第二關的農夫和兩位守門員都有紅箭頭", bt._aim_mark.enemy_heads.size() == 5)
 	_check("第二小關介紹新的神蹟「雷」", bt._gift_playing() and bt._gift_name != null and bt._gift_name.text == "新的神蹟：雷")
 	_check("雷的卡片有圖示", bt._gift_card != null and bt._gift_card.visible and bt._gift_card.icon.texture == bt.items[0].icon)
 	var ev := InputEventAction.new()
@@ -459,6 +462,7 @@ func _stage3() -> void:
 	while not knight.data.get("landed", false) and t < 10.0:
 		_tick()
 		t += DT
+	_check("農夫倒下後只剩豪王的紅箭頭", bt._aim_mark.enemy_heads.size() == 1)
 	_check("豪王從飛機上跳下來", knight.data.get("landed", false), "（%.1f 秒）" % t)
 	var landed_t := t
 	var cut_end := -1.0
