@@ -18,8 +18,12 @@ const TEACH_MAX := 25.0          # 一步最多放慢幾秒（真實時間）
 const AGAIN_SLOW := 0.3          # 同一招第二次以後還在教的時候：放慢少一點
 const HELP_AFTER := 2.5          # 做過的事：幾秒沒動作才提醒
 const HELP_LOST := 1.0           # 已經輸過的話，早一點提醒
+const THINK_EVERY := 0.1         # 下一步做什麼，多久重想一次（每一格都想，弱筆電會變慢）
 const LOOK_AFTER := 6.0          # 做過的事：停這麼久，鏡頭才自己轉過去
 
+var _move := {}
+var _think_t := 0.0
+var _think_phase := -1
 static var learned := {}         # 這次開遊戲做過的事："小關/名字" → 做過幾次
 static var skipped := {}         # 按 X 跳過的小關
 static var lost := {}            # 這一小關輸過幾次
@@ -125,7 +129,13 @@ func tick(dt: float) -> void:
 			_dots.queue_redraw()
 			return
 		_check = -1.0
-	var m: Dictionary = bt.guide_move()
+		_think_t = 0.0
+	_think_t -= dt
+	if _think_t <= 0.0 or int(bt.phase) != _think_phase:
+		_think_t = THINK_EVERY
+		_think_phase = int(bt.phase)
+		_move = bt.guide_move()
+	var m: Dictionary = _move
 	if m.is_empty():
 		now = {}
 		_id = ""
@@ -145,7 +155,8 @@ func tick(dt: float) -> void:
 	if not fresh and not m.get("must", false) and (_quiet_t < wait or skipped.has(stage) or not _running()):
 		_hide()
 		return
-	_put_step(m)
+	if _think_t == THINK_EVERY:
+		_put_step(m)
 	_skip.visible = fresh
 	if m.has("key"):
 		_target = null
