@@ -73,7 +73,9 @@ const BASIN_SHELF_R := 11.2     # 滾石停在平台上的這個半徑
 const BASIN_DEPTH := 2.6        # 平台比碗底高多少
 ## 第一小關的風車（那一小關的座標）：很大一座，立在盆地西南邊的平台外側（離第二小關比較遠的那一側），葉片朝著盆地中間
 const MILL_POS := Vector2(-9.5, 10.5)
-const MILL_SCALE := 2.3
+# 近景中縮小塔身和葉片，原本的地面障礙範圍不變。
+const MILL_SCALE := 1.60
+const MILL_FOOTPRINT := 3.45
 ## 火山：在高原東南邊（第三小關旁邊的山坡上），一座冒煙的圓錐，火山口裡是岩漿
 const LAVA_SHADER := preload("res://levels/liuchiyu/shaders/oil_lava.gdshader")
 const VOLCANO_C := Vector2(-19.5, 11.0)      # 高原西邊偏南、靠海（離第一、二小關最遠；從石階走上來看是在右前方）
@@ -702,7 +704,7 @@ func _build_extra() -> void:
 const SIGN_NAMES := ["南岸", "北岸", "高原"]
 const SignStyle := preload("res://scripts/ui/ui_style.gd")      # 只借共用的字型（粉圓體）
 const SIGN_H := 22.0               # 字浮在那一小關的空地中間、離地多高
-const SIGN_BIG := 2.8              # 玩家現在所在的那一關：字有多高（公尺）
+const SIGN_BIG := 1.6              # 玩家現在所在的那一關：字有多高（公尺）
 const SIGN_SMALL := 1.8            # 別的關：字比較小
 var _signs: Array = []             # [{root, glow, here, y, front, back}]
 const SIGN_DAY := Color(0.47, 0.31, 0.19)          # 白天的字：咖啡色（不要太深，太深在畫面上很重）
@@ -764,7 +766,9 @@ func _build_signs() -> void:
 		var size: float = SIGN_BIG if here else SIGN_SMALL
 		var root := Node3D.new()
 		root.name = "Sign%d" % (k + 1)
-		var y: float = _land_h(c.x, c.y) + SIGN_H
+		# 依各關取景調整高度，避免地名被畫面上緣切掉。
+		var sign_height: float = [16.0, 16.6, 19.0][k] if here else SIGN_H
+		var y: float = _land_h(c.x, c.y) + sign_height
 		root.position = Vector3(c.x, y, c.y)
 		add_child(root)
 		var tm := TextMesh.new()
@@ -1689,7 +1693,7 @@ func _build_windmill() -> void:
 	_mill_wheel.add_child(hub)
 	if stage_index == 1:
 		var wp := windmill_pos()
-		obstacles.append([Vector2(wp.x, wp.z), 1.5 * MILL_SCALE])        # 塔會擋路
+		obstacles.append([Vector2(wp.x, wp.z), MILL_FOOTPRINT])        # 塔會擋路
 
 ## 葉片要轉多快（0 = 幾乎不動，3 = 快要飛出去）
 func windmill_set_level(level: float) -> void:

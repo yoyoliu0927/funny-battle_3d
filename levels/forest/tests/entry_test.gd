@@ -87,7 +87,7 @@ func _mouse() -> void:
 	_ok("電腦版不提示", not h._slip.visible)
 
 func _ring() -> void:
-	var g = bt.tut
+	var g = bt.get("tut")
 	if g == null or not bt.tut_on():
 		return
 	await _wait(0.2)

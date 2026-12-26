@@ -108,9 +108,7 @@ func _bolt(bt, p: Vector3) -> void:
 		puff.scale = Vector3(sc, sc * 0.7, sc)
 		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cloud.add_child(puff)
-	bt.get_tree().create_timer(CLOUD_TIME).timeout.connect(func() -> void:
-		if is_instance_valid(cloud):
-			cloud.queue_free())
+	bt.get_tree().create_timer(CLOUD_TIME).timeout.connect(cloud.queue_free)
 	var prev := p
 	var w := 0.16
 	var seg_n := 10
@@ -143,6 +141,4 @@ func _bolt(bt, p: Vector3) -> void:
 	light.omni_range = FLASH_RANGE
 	light.position = p + Vector3(0.0, 4.0, 0.0)
 	holder.add_child(light)
-	bt.get_tree().create_timer(0.28).timeout.connect(func() -> void:
-		if is_instance_valid(holder):
-			holder.queue_free())
+	bt.get_tree().create_timer(0.28).timeout.connect(holder.queue_free)

@@ -1,16 +1,14 @@
 extends "res://scripts/battle/battle_base.gd"
 ## 島上三個小關共用的戰局底：
-##   - 過關之後不跳結算、不問要不要換關：鏡頭飛進下一小關的空地就直接接下去（之後輸了也是從那一關重來）
-##   - 「眼睛進落葉」：風把葉子吹進敵人眼睛的那幾秒，他看不見、站在原地揉眼睛（見 items/wind_item.gd）
+##   - 過關之後不跳結算、不問要不要換關：家豪走完出口的路就接下一關（之後輸了也是從那一關重來）
+##   - 「眼睛進沙子」：風把沙子吹進敵人眼睛的那幾秒，他看不見、站在原地揉眼睛（見 items/wind_item.gd）
 ## 各小關的 battle.gd 覆寫 _next_stage() 回傳下一小關是第幾關（最後一關回傳 0）。
 
 const ChapterSfx := preload("res://levels/liuchiyu/sfx.gd")
 var _chapter_sfx: Node
-var _dinner_song: AudioStreamPlayer
 
 const BLIND_VISION := 0.9        # 看不見的時候，偵測扇形縮到多短
 const GodHands := preload("res://levels/liuchiyu/god_hands.gd")
-const HeroView := preload("res://levels/forest/hero_view.gd")      # 按 C：跟著家豪／看全場（五個大關共用）
 
 var hands: Node3D                # 神的雙手（第一人稱，掛在鏡頭底下；見 god_hands.gd）
 ## 畫面下方那雙半透明的神之手：先拿掉（改回 true 就會再出現，程式都還留著）
@@ -37,7 +35,7 @@ func _next_stage() -> int:
 func _can_leave() -> bool:
 	return _crossed or _exit_path().is_empty()
 
-## 過關之後家豪自己走去下一關要走的路（y 是腳要踩的高度）。空的 = 不用走，玩家自己飛過去就接
+## 過關之後家豪自己走去下一關要走的路（y 是腳要踩的高度）。最後一關為空
 func _exit_path() -> Array[Vector3]:
 	return []
 
@@ -62,8 +60,6 @@ var _star_fx := -1.0             # 星星飛起來的動畫播了幾秒（< 0 = 
 var _cut_t := 0.0                # 過場還剩幾秒（> 0 的時候鏡頭被借走）
 const CUT_OFF := Vector3(3.4, 1.6, 4.2)        # 拿星星的小特寫：鏡頭在家豪的哪裡
 var _cut_turn := Vector2.ZERO    # 為了不被擋住轉了多少（見 _clear_turn）
-var _cut_back := Transform3D.IDENTITY
-var _cut_head := 0.0
 var _star_rows: VBoxContainer       # 左上角「星星」紙卡裡的三列
 var _star_layer: CanvasLayer        # 那張紙卡所在的一層（輸了的晚餐畫面要收起來）
 var _star_shown := -1               # 紙卡上現在畫的是「拿到哪幾顆」（位元），變了才重畫
@@ -118,9 +114,6 @@ func _collect_star(cut: bool) -> void:
 	log_event("家豪拿到星星（%d / %d）" % [world.star_count(), world.STAR_TOTAL])
 	if cut and player and _cut_t <= 0.0:
 		_cut_t = STAR_CUT
-		_cut_back = player.global_transform
-		var head := player.get_node_or_null("Head") as Node3D
-		_cut_head = head.rotation.x if head else 0.0
 		# 斜前方被樹、石頭擋住的話換一個角度（見 _clear_turn）
 		var at := bird.pos + Vector3(0.0, bird.air + 1.8, 0.0)
 		_cut_turn = _clear_turn(at, CUT_OFF, Vector2(CUT_OFF.x, CUT_OFF.z).length(), CUT_OFF.y)
@@ -323,9 +316,19 @@ func _result_stars() -> Array:
 		out.append({"text": String(g[0]), "got": bool(g[1])})
 	return out
 
-## 重來：把輸了的時候收起來的星星紙卡（見 _show_defeat）放回來
+## 輸了：晚餐畫面上不要還掛著左上角的星星紙卡（評審：輸了還看得到亮著的星，以為有拿到）
+func _show_defeat() -> void:
+	var reveal := not defeat_shown
+	super()
+	if reveal and _dinner_song:
+		_dinner_song.play()
+	if _star_layer:
+		_star_layer.visible = false
+
 func _hide_defeat() -> void:
 	super()
+	if _dinner_song:
+		_dinner_song.stop()
 	if _star_layer:
 		_star_layer.visible = true
 
@@ -350,7 +353,7 @@ func _tick_star_view(dt: float) -> void:
 		_cut_t -= dt
 		if _cut_t <= 0.0:
 			_cut_t = 0.0
-			_end_star_cut()
+			_overview()
 	if _cut_t > 0.0 and player:
 		# 鏡頭借走：擺在家豪斜前方，看著他和頭上的星星（被擋住的話轉到看得到的角度）
 		var at := bird.pos + Vector3(0.0, bird.air + 1.8, 0.0)
@@ -363,14 +366,6 @@ func _tick_star_view(dt: float) -> void:
 		var head := player.get_node_or_null("Head") as Node3D
 		if head:
 			head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
-
-func _end_star_cut() -> void:
-	if player:
-		player.global_transform = _cut_back
-		var head := player.get_node_or_null("Head") as Node3D
-		if head:
-			head.rotation.x = _cut_head
-		player.set("velocity", Vector3.ZERO)
 
 ## 過關之後：星星拿得到就先去拿（走過去 → 小過場 → 走回來），然後走到出口的第一個點等著；
 ## 可以走了就沿著路走完（踩在樹幹、石階上面），走完就接下一小關
@@ -443,16 +438,123 @@ const NightIcon := preload("res://levels/liuchiyu/items/night_item.gd")      # �
 const NIGHT_SLOT := 74.0         # 夜晚那一格多大（跟技能欄的卡片一樣大）
 const NIGHT_GAP := 34.0          # 跟道具欄隔多遠
 
-var _night_slot: Panel
-var _night_box: StyleBoxFlat
+## 夜視標記畫在光圈之上，文字維持螢幕尺寸，不跟著 3D 物件縮小。
+class NightGuide extends Control:
+	const WIND := Color("7af1d5")
+	const BOLT := Color("ffda72")
+	const INK := Color("101d30")
+	var markers: Array = []
+	var caption := ""
+	var bottom := 72.0
+	var bubble := StyleBoxFlat.new()
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bubble.set_corner_radius_all(12)
+		bubble.set_border_width_all(2)
+		bubble.bg_color = Color(INK, 0.96)
+
+	func _tag(at: Vector2, msg: String, tint: Color, fs: int) -> void:
+		var font := UIStyle.font()
+		var w := font.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var rect := Rect2(at - Vector2(w * 0.5 + 11, fs * 0.5 + 7), Vector2(w + 22, fs + 14))
+		bubble.border_color = tint
+		draw_style_box(bubble, rect)
+		var baseline := (font.get_ascent(fs) - font.get_descent(fs)) * 0.5
+		draw_string(font, at + Vector2(-w * 0.5, baseline), msg, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tint)
+
+	func _draw() -> void:
+		for pair in markers:
+			var at: Vector2 = pair[0]
+			var color: Color = pair[2]
+			var above := at - Vector2(0, 42)
+			draw_line(above, at, INK, 6, true)
+			draw_line(above, at, color, 3, true)
+			draw_circle(at, 7.0, INK)
+			draw_circle(at, 4.0, color)
+			_tag(above, pair[1], color, 20)
+		if not caption.is_empty():
+			_tag(Vector2(size.x * 0.5, size.y - bottom), caption, Color("fff7df"), 25)
+
+var _night_guide: NightGuide
+
+func _mark_night(p: Vector3, label: String, thunder := false) -> void:
+	if not camera.is_position_behind(p):
+		_night_guide.markers.append([camera.unproject_position(p), label, NightGuide.BOLT if thunder else NightGuide.WIND])
+
+func _night_targets() -> String:
+	return ""
+
+func _update_night_guide(held: bool) -> void:
+	_night_guide.visible = (held or _exploring) and not _camera_borrowed()
+	if not _night_guide.visible:
+		return
+	_night_guide.markers.clear()
+	if _exploring:
+		_night_guide.caption = "自由查看　WASD 移動　滑鼠轉向　空白上升　Shift 下降"
+		_night_guide.bottom = 113.0 if _note_t > 0.0 else 72.0
+		_night_guide.queue_redraw()
+		return
+	if _held_id() == "wind":
+		for patch in _sand:
+			if patch.cd <= 0.0:
+				_mark_night(patch.pos, "沙地")
+	_night_guide.caption = _night_targets()
+	_night_guide.bottom = 113.0 if _note_t > 0.0 else 72.0
+	_night_guide.queue_redraw()
+
+## 夜晚按鈕和道具介紹共用同一張紙卡，避免圖示和落點大小不一致。
+class ItemCard extends Panel:
+	var frame := StyleBoxFlat.new()
+	var icon: TextureRect
+
+	func _init(tex: Texture2D) -> void:
+		custom_minimum_size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
+		size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pivot_offset = size * 0.5
+		frame.border_color = UIStyle.INK
+		frame.set_border_width_all(3)
+		frame.border_width_bottom = 5
+		frame.bg_color = Color(1.0, 0.973, 0.906)
+		frame.set_corner_radius_all(14)
+		frame.shadow_color = Color(0, 0, 0, 0.28)
+		frame.shadow_size = 5
+		frame.shadow_offset = Vector2(2, 4)
+		add_theme_stylebox_override("panel", frame)
+		var sticker := Panel.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.36, 0.27, 0.2, 0.92)
+		sb.set_corner_radius_all(29)
+		sticker.add_theme_stylebox_override("panel", sb)
+		sticker.size = Vector2(58.0, 58.0)
+		sticker.position = Vector2((NIGHT_SLOT - 58.0) * 0.5, (NIGHT_SLOT - 58.0) * 0.5 + 2.0)
+		sticker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(sticker)
+		icon = TextureRect.new()
+		icon.texture = tex
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.size = Vector2(44.0, 44.0)
+		icon.position = Vector2((NIGHT_SLOT - 44.0) * 0.5, (NIGHT_SLOT - 44.0) * 0.5 + 2.0)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(icon)
+
+var _night_slot: ItemCard
 
 ## 按住滑鼠右鍵的時候是晚上，放開就變回白天（什麼時候都可以按，不用切道具）。
 ## 晚上可以互動的東西會發出極光（見 _tick_glow）。畫面下方道具欄旁邊另外有一格月亮，按著的時候會亮起來
 func _tick_night() -> void:
 	if world == null or world.get("night") == null:
 		return
-	# 還沒介紹到夜晚（第一小關一開始）之前右鍵沒有作用：技能欄旁邊那一格、說明卡上的「右鍵」也都還沒出現
-	var held: bool = _night_shown and not _leaving and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	# 不必等教學播完。剛進關就開打的玩家也能立即查看提示。
+	var held: bool = not _leaving and not defeat_shown and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	if held and not _night_shown:
+		_night_shown = true
+		if help_popup:
+			help_popup.set_pages(_tutorial_pages())
 	if held != world.night:
 		world.night = held
 		world._apply_time()
@@ -464,40 +566,14 @@ func _tick_night() -> void:
 		var layer := CanvasLayer.new()
 		layer.layer = 20
 		add_child(layer)
-		_night_slot = Panel.new()
-		_night_slot.custom_minimum_size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
-		_night_slot.size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
-		_night_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_night_box = StyleBoxFlat.new()
-		_night_box.bg_color = Color(1.0, 0.973, 0.906)
-		_night_box.set_corner_radius_all(14)
-		_night_box.shadow_color = Color(0, 0, 0, 0.28)
-		_night_box.shadow_size = 5
-		_night_box.shadow_offset = Vector2(2, 4)
-		_night_slot.add_theme_stylebox_override("panel", _night_box)
+		_night_guide = NightGuide.new()
+		layer.add_child(_night_guide)
+		_night_slot = ItemCard.new(NightIcon.new().icon)
 		layer.add_child(_night_slot)
-		var sticker := Panel.new()
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.36, 0.27, 0.2, 0.92)
-		sb.set_corner_radius_all(29)
-		sticker.add_theme_stylebox_override("panel", sb)
-		sticker.size = Vector2(58.0, 58.0)
-		sticker.position = Vector2((NIGHT_SLOT - 58.0) * 0.5, (NIGHT_SLOT - 58.0) * 0.5 + 2.0)
-		sticker.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_night_slot.add_child(sticker)
-		var icon := TextureRect.new()
-		icon.texture = NightIcon.new().icon
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		icon.size = Vector2(44.0, 44.0)
-		icon.position = Vector2((NIGHT_SLOT - 44.0) * 0.5, (NIGHT_SLOT - 44.0) * 0.5 + 2.0)
-		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_night_slot.add_child(icon)
 		# 按鍵：一顆小小的鍵帽貼在卡片底下（跟畫面右下角「H 操作說明」那一排同一種樣子）
 		var key := Label.new()
-		key.text = "右鍵"
-		key.add_theme_font_size_override("font_size", 14)
+		key.text = "按住右鍵"
+		key.add_theme_font_size_override("font_size", 17)
 		key.add_theme_color_override("font_color", UIStyle.INK)
 		var kb := StyleBoxFlat.new()
 		kb.bg_color = Color(1.0, 0.973, 0.906)
@@ -523,9 +599,10 @@ func _tick_night() -> void:
 	# 輸了（畫面下半變黑、顯示「家豪被抓去當晚餐了」）的時候技能欄會收起來，這一格也跟著收
 	_night_slot.visible = _hotbar.is_visible_in_tree() and not _leaving and not defeat_shown
 	_night_slot.modulate.a = 1.0 if _night_shown else 0.0        # 還沒介紹到夜晚之前先藏著
-	_night_box.border_color = UIStyle.accent() if held else UIStyle.INK
-	_night_box.set_border_width_all(4 if held else 3)
-	_night_box.border_width_bottom = 6 if held else 5
+	_night_slot.frame.border_color = UIStyle.accent() if held else UIStyle.INK
+	_night_slot.frame.set_border_width_all(4 if held else 3)
+	_night_slot.frame.border_width_bottom = 6 if held else 5
+	_update_night_guide(held)
 
 # ---------------------------------------------------------------- 家豪不踩水（水灘、湖）
 
@@ -592,7 +669,6 @@ const FOLLOW_BACK := 6.0         # 鏡頭在家豪後面多遠
 const FOLLOW_UP := 3.4           # 比家豪高多少
 
 var _follow_pos = null           # 跟拍時鏡頭現在的位置（慢慢跟上，不會一頓一頓）
-var _start_cam := false          # 一開始那一下擺過了沒
 
 ## 把鏡頭（玩家）擺在 from、看著 at
 func _aim_camera(from: Vector3, at: Vector3) -> void:
@@ -606,27 +682,82 @@ func _aim_camera(from: Vector3, at: Vector3) -> void:
 	if head:
 		head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 
-## 家豪背後斜上方的位置
-func _behind_bird() -> Vector3:
-	var fwd := Vector3(sin(bird.yaw), 0.0, cos(bird.yaw))
-	var p := bird.pos + Vector3(0.0, bird.air, 0.0) - fwd * FOLLOW_BACK + Vector3(0.0, FOLLOW_UP, 0.0)
-	p.y = maxf(p.y, world.height_at(p.x, p.z) + 1.2)        # 不要鑽進地裡（上石階的時候後面是斜坡）
-	return p
+## 比一般俯視更靠近角色。北岸保留兩側機關，高原多留火山噴發的空間。
+const FIGURE_SCALE := 1.32
+const OVERVIEW_PITCH := 51.0
+func _overview() -> void:
+	var n := _stage_no() - 1
+	var center: Vector3 = [Vector3(0, 1, 1.5), Vector3(2, 1, 2), Vector3(-6, 16, 3)][n]
+	var vs := get_viewport().get_visible_rect().size
+	var dist: float = [26.5, 30.5, 34.5][n]
+	dist *= maxf(1.0, (16.0 / 9.0) * vs.y / vs.x)
+	var pitch := deg_to_rad(OVERVIEW_PITCH)
+	_aim_camera(center + Vector3(0.0, sin(pitch), cos(pitch)) * dist, center)
+
+func _resize_overview() -> void:
+	_cancel_drag()
+	if not _exploring and not _camera_borrowed() and not defeat_shown:
+		_overview()
+
+## Tab 輕按切換，按住暫看。查看時只移動鏡頭，回到俯視才操作神蹟。
+const TAB_HOLD_MS := 350
+var _exploring := false
+var _tab_down_ms := -1
+var _view_hint: Label
+var _fly_limit: Vector2
+
+func _set_exploring(on: bool) -> void:
+	if _exploring == on:
+		return
+	_cancel_drag()
+	_exploring = on
+	_tab_down_ms = -1
+	player.set_physics_process(on)
+	player.set_process_unhandled_input(on)
+	player.call("_set_looking", on)
+	player.velocity = Vector3.ZERO
+	if on:
+		# 窄視窗時俯視相機可能在原本可飛範圍後方，讓切換時畫面留在原地。
+		_fly_limit = player.bounds_max
+		player.bounds_max = Vector2(_fly_limit.x, maxf(_fly_limit.y, player.global_position.z))
+		_pointer = get_viewport().get_visible_rect().get_center()
+	else:
+		player.bounds_max = _fly_limit
+		player.get_node("Head").position.y = 1.65
+		_pointer = get_viewport().get_mouse_position()
+		if not _camera_borrowed():
+			_overview()
+	if _view_hint:
+		_view_hint.text = "返回俯視" if on else "自由查看"
+
+func _view_key(event: InputEventKey) -> void:
+	if event.echo:
+		return
+	if event.pressed:
+		if _exploring:
+			_set_exploring(false)
+		elif phase != Phase.ENDED and not _camera_borrowed() and not _leaving:
+			_set_exploring(true)
+			_tab_down_ms = Time.get_ticks_msec()
+	elif _tab_down_ms >= 0:
+		if Time.get_ticks_msec() - _tab_down_ms >= TAB_HOLD_MS:
+			_set_exploring(false)
+		_tab_down_ms = -1
+
+func _tick_exploring() -> void:
+	if phase == Phase.ENDED or _camera_borrowed() or _leaving:
+		_set_exploring(false)
+		return
+	# 俯視時可能還在海面上方，下降不能讓相機沉到水下。
+	var low: float = world.sea_level - 0.8
+	if player.global_position.y < low:
+		player.global_position.y = low
+		player.velocity.y = maxf(0.0, player.velocity.y)
 
 ## 家豪現在是不是正在走去下一小關（過橋／上石階）
 func _walking_out() -> bool:
 	return _won() and _next_stage() > 0 and not _leaving and _cut_t <= 0.0 \
 		and (_star_stage == 0 or _star_stage == 3) and not _exit_path().is_empty() and _exit_open()
-
-## 每一畫面：一進場鏡頭先擺在家豪背後；家豪走去下一小關的時候，鏡頭像第三人稱一樣跟在他後面
-func _tick_follow(dt: float) -> void:
-	if player == null or bird == null:
-		return
-	var look := bird.pos + Vector3(0.0, bird.air + 1.0, 0.0)
-	if not _start_cam:
-		_start_cam = true
-		_aim_camera(_behind_bird(), look)
-		return
 
 ## 每 1/60 秒（和家豪走路同一個節奏，畫面才不會抖）：家豪走去下一小關的時候鏡頭跟在他後面
 func _step_follow(dt: float) -> void:
@@ -636,7 +767,7 @@ func _step_follow(dt: float) -> void:
 	if not _walking_out():
 		if _follow_pos != null:
 			_follow_pos = null
-			player.set_physics_process(true)        # 還給玩家自己飛
+			_overview()
 		return
 	# 跟拍的時候玩家自己的移動先停掉（不然兩邊搶著改位置，畫面會抖）
 	if _follow_pos == null:
@@ -710,42 +841,77 @@ func on_blinded(f: Fighter) -> void:
 	_sand_line_n[f.kind] = k + 1
 	say_as(f, String(lines[k % lines.size()]))
 
-## 偷襲：共用程式只在畫面最下面跳一行小字，這裡在被偷襲的人頭上跳一個大大的「偷襲！」
+## 偷襲：共用程式只在畫面最下面跳一行小字，這裡把「偷襲！」放在被偷襲的人旁邊
 func _sneak(f: Fighter) -> void:
 	super(f)
 	pop_word("偷襲！", f)
 
-# ---------------------------------------------------------------- 漫畫字：事件發生的那一刻，在那個人（那棵樹）頭上跳一個大字
-
-## 「偷襲！」「看不見！」「劈啪！」這種事件：在那個人（或那棵樹）頭上跳一個漫畫字。
-## 用共用的 scripts/ui/comic_pop.gd（跟冰雪島「撲通！」同一個白底鋸齒爆炸框＋米色粗框字），畫在 2D：
-## 不會被這個大關的筆刷濾鏡染成土黃色、也不會被樹擋住（以前自己做的 3D 字在筆刷畫面上幾乎看不到，評審）。
-## 只在事件發生的那一刻建一個，它自己跟著那個人、彈一下、淡掉、刪掉。
-## 同一個人頭上同一個字還在的話，不會再疊一個
+# ---------------------------------------------------------------- 戰鬥提示
+## 沿用共用漫畫框的外觀、同字去重及同時兩個的限制，俯視時改用小尺寸並讓開人物。
 const ComicPop := preload("res://scripts/ui/comic_pop.gd")
-var _pops: Array = []            # [{c: 那個字, text, who}]：只用來避免同一個字疊在同一個人頭上
+const POP_SCALE := 0.40
+var _pops: Array[Dictionary] = []
 
-## who 可以是角色（字跟著他）或位置（Vector3）；dy = 字在他腳底上面多高
 func pop_word(text: String, who: Variant, dy := 2.7) -> void:
 	if camera == null:
 		return
+	var f: Fighter = who if who is Fighter else null
+	var at: Vector3 = f.pos + Vector3.UP * (f.air + dy) if f else who + Vector3.UP * dy
+	var c: Control = ComicPop.spawn(self, camera, at, text)
+	if not c:
+		return
+	# 不播放原本放大再彈回的動畫，第一幀就用小框。
+	c.set_process(false)
+	c.rotation = 0.0
+	c.scale = Vector2.ONE * POP_SCALE
+	_pops.append({"c": c, "text": text, "who": f, "at": at, "shift": Vector2.ZERO})
+	_place_pops()
+	var fade := c.create_tween()
+	fade.tween_interval(0.65)
+	fade.tween_property(c, "modulate:a", 0.0, 0.22)
+	fade.tween_callback(c.queue_free)
+
+func _place_pops() -> void:
 	for i in range(_pops.size() - 1, -1, -1):
-		var e: Dictionary = _pops[i]
-		if not is_instance_valid(e.c):
+		var c = _pops[i].c
+		if not is_instance_valid(c) or c.is_queued_for_deletion():
 			_pops.remove_at(i)
-		elif who is Fighter and e.who == who and e.text == text:
-			return
-	var node: Node3D = null
-	var at := Vector3.ZERO
-	if who is Fighter:
-		var f: Fighter = who
-		node = f.node if f.node and is_instance_valid(f.node) else null
-		at = f.pos + Vector3(0.0, f.air + dy, 0.0)
-	elif who is Vector3:
-		at = (who as Vector3) + Vector3(0.0, dy, 0.0)
-	var c: Control = ComicPop.spawn(self, camera, at, text, node)
-	if c:
-		_pops.append({"c": c, "text": text, "who": who if who is Fighter else null})
+	if _pops.is_empty():
+		return
+	var occupied: Array[Rect2] = []
+	for f in all_fighters():
+		if f.data.get("hidden", false) or not f.node.visible:
+			continue
+		var feet: Vector3 = f.pos + Vector3.UP * f.air
+		if camera.is_position_behind(feet):
+			continue
+		var head: Vector3 = feet + Vector3.UP * f.bar_y * FIGURE_SCALE
+		var body := Rect2(camera.unproject_position(feet), Vector2.ZERO).expand(camera.unproject_position(head))
+		occupied.append(body.grow_individual(24, 14, 24, 16))
+	var area := get_viewport().get_visible_rect().grow_individual(-12, -12, -12, -115)
+	for e in _pops:
+		var c: Control = e.c
+		var f: Fighter = e.who
+		var point: Vector3 = f.pos + Vector3.UP * (f.air + f.bar_y * FIGURE_SCALE) if f else e.at
+		c.visible = false
+		if camera.is_position_behind(point):
+			continue
+		var anchor := camera.unproject_position(point)
+		var box := c.size * POP_SCALE
+		var above := Vector2(0, -box.y * 0.5 - 20)
+		var side := Vector2(box.x * 0.5 + 32, 0)
+		# 優先保留上一幀的位置，避免兩人交錯時文字來回跳。附近都有人就暫時隱藏。
+		for shift in [e.shift, above, above + side, above - side, side, -side, above * 2.2]:
+			if shift == Vector2.ZERO:
+				continue
+			var rect := Rect2(anchor + shift - box * 0.5, box)
+			if not area.encloses(rect) or occupied.any(rect.intersects):
+				continue
+			c.position = rect.get_center() - c.pivot_offset
+			c.visible = true
+			e.shift = shift
+			occupied.append(rect.grow(3))
+			break
 
 const DAZE_LEAVES := 5
 var _daze_fx := {}               # 角色 → 他頭上那一圈葉子的節點
@@ -1070,7 +1236,7 @@ func _save_state() -> void:
 
 ## 過關之後畫面最上面那一行寫什麼（告訴玩家接下來往哪走）
 func _next_hint() -> String:
-	return "往第%s小關飛過去" % ["一", "二", "三"][_next_stage() - 1]
+	return "家豪正在前往下一關"
 
 ## 過關之後玩家按左鍵：共用程式這時候已經把道具鎖住了，這裡直接叫手上那個「按一下」型的道具
 ## （例如打贏之後還要用雷劈樹搭橋）。按住型的道具（風）由 _hold_tick 處理，不走這裡
@@ -1095,43 +1261,60 @@ func is_wet_at(p: Vector3) -> bool:
 # ---------------------------------------------------------------- 按住持續施放的道具（風、雨）
 
 var _held_item = null
-var _press_seen := false         # 上一步左鍵是不是已經按著（用來抓「剛按下去」的那一下）
 
-## 每 1/60 秒看一次：左鍵有沒有按著、手上的道具是不是「按住型」（道具裡寫 var hold := true）。
-## 是的話就叫它的 hold_step()；放開、換道具的時候叫 hold_end()。
-func _hold_tick(dt: float) -> void:
-	var it = items[selected] if selected >= 0 and selected < items.size() else null
-	var on: bool = it != null and it.get("hold") == true and not _leaving \
-		and (phase == Phase.RUNNING or _won() or it.get("hold_any") == true) \
-		and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	# 準心直接指著人的時候不能起風（已經在吹的話，掃過人不會中斷）
-	if on and _held_item != it and _direct_blocked():
-		on = false
-		if not _press_seen:
-			toast(DIRECT_MSG, 1.4)        # 只在按下去的那一下提示一次
-	_press_seen = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-	if _held_item != null and (not on or _held_item != it):
+# 按下時鎖定起點。兩條射線投影到同一水平面，風向不受地形高低影響。
+const DRAG_MIN := 18.0
+var _pointer := Vector2.ZERO
+var _dragging := false
+var _anchor := Vector2.ZERO
+var _source := Vector3.ZERO
+var _release_pending := false
+var _has_blown := false
+
+func _aim_screen() -> Vector2:
+	return _anchor if _dragging else _pointer
+
+func _aim_ray() -> Vector3:
+	return camera.project_ray_normal(_aim_screen())
+
+func _update_aim() -> void:
+	aim_point = world.ray_ground(camera.global_position, _aim_ray(), 200.0)
+
+func _drag_direction() -> Vector3:
+	if _pointer.distance_to(_anchor) < DRAG_MIN:
+		return Vector3.ZERO
+	var a := _aim_ray()
+	var b := camera.project_ray_normal(_pointer)
+	if a.y >= -0.001 or b.y >= -0.001:
+		return Vector3.ZERO
+	var d := a / a.y - b / b.y
+	return Vector3(d.x, 0.0, d.z).normalized()
+
+func _cancel_drag() -> void:
+	if _held_item != null:
 		_held_item.hold_end(self)
 		_held_item = null
-	if _chapter_sfx:
-		_chapter_sfx.set_weather(it.id if on else "")
-	if hands:
-		hands.set_hold(it.id if on else "")
-	if not on:
-		return
-	var p := _aim_p()
-	var fresh: bool = _held_item == null
-	_held_item = it
-	it.hold_step(self, p, wind_dir_to(p), dt, fresh)
+	_dragging = false
+	_has_blown = false
+	_release_pending = false
 
-## 從神（鏡頭）吹向 p 的水平方向
-func wind_dir_to(p: Vector3) -> Vector3:
-	var from := camera.global_position
-	var d := Vector3(p.x - from.x, 0.0, p.z - from.z)
-	if d.length() < 0.5:
-		d = -camera.global_basis.z
-		d.y = 0.0
-	return d.normalized()
+func _hold_tick(dt: float) -> void:
+	if not _dragging:
+		return
+	if _held_id() != "wind" or _leaving or _camera_borrowed() or not (phase == Phase.RUNNING or _won()):
+		_cancel_drag()
+		return
+	var wind := _drag_direction()
+	if wind != Vector3.ZERO:
+		var fresh: bool = _held_item == null
+		_has_blown = true
+		_held_item = items[selected]
+		_held_item.hold_step(self, _source, wind, dt, fresh)
+	elif _held_item != null:
+		_held_item.hold_end(self)
+		_held_item = null
+	if _release_pending:
+		_cancel_drag()
 
 # ---------------------------------------------------------------- 家豪被電到：僵在原地抖一下
 
@@ -1176,7 +1359,7 @@ func _level_step(dt: float) -> void:
 # ---------------------------------------------------------------- 神不能直接干預凡人
 
 const DIRECT_MSG := "神不能直接干預凡人"
-const PERSON_R := 0.55           # 視線離人的身體多近算「直接指著他」
+const PERSON_R := 0.70           # 視線離人的身體多近算「直接指著他」
 
 ## 準心現在是不是直接指著某個人——敵人或家豪（視線穿過他的身體，而且他比地面近）。沒有就回傳 null。
 ## 道具裡寫 var no_direct := true 的（雷、風），指著人的時候不能施放；
@@ -1186,7 +1369,7 @@ func _aimed_person() -> Fighter:
 		return null
 	_update_aim()
 	var o := camera.global_position
-	var d := -camera.global_basis.z
+	var d := _aim_ray()
 	var ground_t: float = (aim_point - o).length() if aim_point != null else INF
 	var best: Fighter = null
 	var best_t := INF
@@ -1197,7 +1380,7 @@ func _aimed_person() -> Fighter:
 	for f in people:
 		if not f.alive() or f.data.get("hidden", false):
 			continue
-		var h: float = maxf(1.9, float(f.data.get("bar_y", 0.0)) * 0.85)
+		var h: float = maxf(1.9, f.bar_y * 0.85) * FIGURE_SCALE
 		var y := 0.25
 		while y <= h:
 			var q: Vector3 = f.pos + Vector3(0.0, y, 0.0)
@@ -1222,23 +1405,27 @@ func _direct_blocked() -> bool:
 func _held_id() -> String:
 	return String(items[selected].id) if selected >= 0 and selected < items.size() else ""
 
-## 視線有沒有經過 _aim_targets() 裡的某一樣東西（跟 _aim_p() 同一套算法）
-func _aim_hits_target() -> bool:
-	if camera == null:
-		return false
-	_update_aim()
+## 俯視時前景樹梢容易蓋住後排。比較射線到各根樹幹的最短距離，
+## 同樣接近時優先選根部靠近游標的那一棵。紅叉、變白與實際施放共用此判定。
+func _target_under_pointer() -> Variant:
 	var o := camera.global_position
-	var d := -camera.global_basis.z
-	var ground_t: float = (aim_point - o).length() if aim_point != null else INF
+	var d := _aim_ray()
+	var end := o + d * (o.distance_to(aim_point) + 3.0 if aim_point != null else 200.0)
+	var best: Variant = null
+	var score := INF
 	for t in _aim_targets():
-		var y := 0.0
-		while y <= float(t.h):
-			var q: Vector3 = t.pos + Vector3(0.0, y, 0.0)
-			var along := clampf((q - o).dot(d), 0.0, 80.0)
-			if along < ground_t + 3.0 and ((q - o) - d * along).length() <= float(t.r):
-				return true
-			y += 0.5
-	return false
+		var base: Vector3 = t.pos
+		var pair := Geometry3D.get_closest_points_between_segments(o, end, base, base + Vector3.UP * float(t.h))
+		var gap := pair[0].distance_to(pair[1])
+		var rank := gap + 0.025 * (pair[1].y - base.y)
+		if gap <= float(t.r) and rank < score:
+			score = rank
+			best = base
+	return best
+
+func _aim_hits_target() -> bool:
+	_update_aim()
+	return _target_under_pointer() != null
 
 ## 準心現在是不是指著手上這個道具可以互動的東西（指到的話，就算視線上有人也照樣可以用）。
 ## 這裡管共用的：_aim_targets() 列的東西、拿著風指到沙地。小關自己的水池之類的就覆寫，記得 or super()
@@ -1537,7 +1724,7 @@ const NOTHING_LINE := "我也無能為力啊……"
 
 ## 共用的準心（scripts/crosshair.gd）是細細的白圈，在橘色的落葉地上幾乎看不到；指著人（神蹟放不出去）的時候也不會變。
 ## 共用檔案不能改，所以把它自己畫的那一層藏起來（self_modulate），在它底下掛一層這個大關自己的準心：
-## 什麼時候顯示照舊由共用的準心決定（島嶼預覽、俯看、輸了的時候藏起來），這一層跟著它。
+## 什麼時候顯示照舊由共用的準心決定（輸了的時候藏起來），這一層跟著它。
 ##   - 白圈和中心點外面多一圈深色的邊：亮的、橘色的地上都看得清楚
 ##   - 準心指著人、手上的神蹟不能對人用（按下去會放不出來）：整個變成紅色的 ✕
 ##   - 家豪跑到畫面外面：畫面邊上出現他的頭像加一個綠色箭頭，指著他在哪個方向
@@ -1558,8 +1745,17 @@ class AimMark extends Control:
 	var arrow_at := Vector2.ZERO
 	var arrow_dir := Vector2.RIGHT
 
+	var cursor := Vector2.ZERO
+	var wind_tip := Vector2.ZERO
+
+	func point_at(pos: Vector2, tip: Vector2) -> void:
+		if pos != cursor or tip != wind_tip:
+			cursor = pos
+			wind_tip = tip
+			queue_redraw()
+
 	func set_state(b: bool, l: bool, on: bool, at: Vector2, dir: Vector2) -> void:
-		var moved := on and (at.distance_squared_to(arrow_at) > 0.25 or dir.dot(arrow_dir) < 0.9999)
+		var moved := at.distance_squared_to(arrow_at) > 0.25 or (on and dir.dot(arrow_dir) < 0.9999)
 		if b == blocked and l == lit and on == arrow_on and not moved:
 			return
 		blocked = b
@@ -1570,7 +1766,15 @@ class AimMark extends Control:
 		queue_redraw()
 
 	func _draw() -> void:
-		var c := size * 0.5
+		var c := cursor
+		if wind_tip != c:
+			var d := (wind_tip - c).normalized()
+			var tip := c + d * clampf(c.distance_to(wind_tip), 48.0, 150.0)
+			var wing := d.orthogonal() * 10.0
+			for width in [10.0, 5.0]:
+				var ink := EDGE if width > 5.0 else LIT
+				draw_line(c + d * R, tip, ink, width, true)
+				draw_polyline(PackedVector2Array([tip - d * 15.0 + wing, tip, tip - d * 15.0 - wing]), ink, width, true)
 		if blocked:
 			var a := 11.0
 			for d in [Vector2(a, a), Vector2(a, -a)]:
@@ -1592,6 +1796,12 @@ class AimMark extends Control:
 			draw_arc(c, r, 0.0, TAU, 48, col, W, true)
 			draw_circle(c, 4.8, EDGE)
 			draw_circle(c, 3.0, col)
+		# 俯視時家豪比較小，頭頂加一個綠色記號，和紅色的農夫分開。
+		if not arrow_on and arrow_at != Vector2.ZERO:
+			var tip := arrow_at - Vector2(0, 7)
+			var shape := PackedVector2Array([tip + Vector2(-10, -8), tip, tip + Vector2(10, -8)])
+			draw_polyline(shape, EDGE, 9.0, true)
+			draw_polyline(shape, HERO, 5.0, true)
 		if arrow_on:
 			var f := arrow_dir
 			var s := Vector2(-f.y, f.x)
@@ -1616,11 +1826,11 @@ var _aim_mark: AimMark
 ## 視線有沒有從某個人（敵人或家豪）身邊經過（不管地面擋不擋；跟 _aimed_person() 一樣的量法，只是不用沿著地形找落點）
 func _ray_near_person() -> bool:
 	var o := camera.global_position
-	var d := -camera.global_basis.z
+	var d := _aim_ray()
 	for f in all_fighters():
 		if not f.alive() or f.data.get("hidden", false):
 			continue
-		var h: float = maxf(1.9, float(f.data.get("bar_y", 0.0)) * 0.85)
+		var h: float = maxf(1.9, f.bar_y * 0.85) * FIGURE_SCALE
 		var y := 0.25
 		while y <= h:
 			var q: Vector3 = f.pos + Vector3(0.0, y, 0.0)
@@ -1659,6 +1869,7 @@ func _tick_aim_mark() -> void:
 		var p: Vector3 = bird.pos + Vector3(0.0, bird.air + 0.6, 0.0)
 		var behind := camera.is_position_behind(p)
 		var sp := camera.unproject_position(p)
+		at = camera.unproject_position(p + Vector3.UP * 1.8)
 		if behind or sp.x < 0.0 or sp.y < 0.0 or sp.x > vs.x or sp.y > vs.y:
 			on = true
 			var d := sp - vs * 0.5
@@ -1675,11 +1886,73 @@ func _tick_aim_mark() -> void:
 			if absf(dir.y) > 0.0001:
 				t = minf(t, half.y / absf(dir.y))
 			at = vs * 0.5 + dir * t
+	_aim_mark.visible = not _exploring and not _camera_borrowed() and not defeat_shown
+	var pos := _aim_screen()
+	_aim_mark.point_at(pos, _pointer if _dragging and _drag_direction() != Vector3.ZERO else pos)
 	_aim_mark.set_state(blocked, lit and not blocked, on, at, dir)
 
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and (event.physical_keycode == KEY_TAB or event.keycode == KEY_TAB):
+		_view_key(event)
+		get_viewport().set_input_as_handled()
+		return
+	if _exploring and event is InputEventMouse:
+		return
+	if event is InputEventMouse and not _release_pending:
+		_pointer = event.position
+	if _dragging and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		# 快速一劃也要有一次物理更新。已經吹過就立刻停風。
+		if not _has_blown and _drag_direction() != Vector3.ZERO:
+			_release_pending = true
+		else:
+			if not _has_blown:
+				toast("按住物件，往想吹的方向拖曳", 1.6)
+			_cancel_drag()
+
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_DISABLED, NOTIFICATION_PAUSED]:
+		_set_exploring(false)
+		_cancel_drag()
+	elif what in [NOTIFICATION_ENABLED, NOTIFICATION_UNPAUSED, NOTIFICATION_APPLICATION_FOCUS_IN] and is_inside_tree():
+		_pointer = get_viewport().get_mouse_position()
+
+func select_skill(i: int) -> void:
+	if i != selected:
+		_cancel_drag()
+	super(i)
+
 func _unhandled_input(event: InputEvent) -> void:
-	if _won() and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_post_win_click(_aim_p())
+	if _exploring and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+				player.call("_set_looking", true)
+			else:
+				toast("按 Tab 返回俯視，再使用神蹟", 1.5)
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if _leaving or _camera_borrowed() or defeat_shown:
+			return
+		_pointer = event.position
+		_cancel_drag()
+		if _night_slot and _night_slot.is_visible_in_tree() and _night_slot.get_global_rect().has_point(_pointer):
+			toast("按住右鍵看機關提示", 1.4)
+		elif _hotbar.is_visible_in_tree() and _hotbar.get_global_rect().has_point(_pointer):
+			var slot := floori((_pointer.x - _hotbar.global_position.x - 2.0) / Hotbar.S)
+			select_skill(slot)
+		elif _held_id() == "wind" and (phase == Phase.RUNNING or _won()):
+			if _direct_blocked():
+				toast(DIRECT_MSG, 1.4)
+				return
+			_source = _aim_p()
+			_anchor = _pointer
+			_dragging = true
+		elif _won():
+			if not _direct_blocked():
+				_post_win_click(_aim_p())
+		else:
+			try_cast()
+		get_viewport().set_input_as_handled()
 		return
 	super(event)
 
@@ -1693,56 +1966,6 @@ func _hide_texts() -> void:
 	var keys := get_parent().get_node_or_null("HUD/Hint")
 	if keys:
 		(keys as CanvasItem).visible = false
-
-# ---------------------------------------------------------------- 連按兩下 W：飛得比較快
-
-const SPRINT_TAP := 0.3          # 兩下之間最多隔幾秒
-const WALK_MULT := 1.9           # 平常飄移的速度是共用設定的幾倍
-const SPRINT_MULT := 3.3         # 連按兩下 W 之後是幾倍
-
-var _sprint := false
-var _w_last := -10.0             # 上一次按下 W 是什麼時候（秒）
-var _base_speed := -1.0          # 原本的飄移速度
-
-## 連按兩下 W（往前）就開始加速，一直到放開 W 為止
-func _input(event: InputEvent) -> void:
-	# 島嶼預覽播放中：按 Enter、空白鍵或滑鼠左鍵跳過（這一下不算開打、也不算用道具）
-	if _intro_t >= 0.0:
-		var skip: bool = event.is_action_pressed("battle_start") \
-			or (event is InputEventKey and event.pressed and event.keycode == KEY_SPACE) \
-			or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
-		if skip:
-			_end_intro()
-			get_viewport().set_input_as_handled()
-		elif event is InputEventMouseMotion:
-			get_viewport().set_input_as_handled()        # 預覽時滑鼠不轉視角
-		return
-	# （道具介紹是畫面下方的字幕，自己會換下一行，不用按鍵；Enter 照常是開打）
-	if event.is_action_pressed("move_forward") and not event.is_echo():
-		var now := float(Time.get_ticks_msec()) / 1000.0
-		if now - _w_last <= SPRINT_TAP:
-			_sprint = true
-		_w_last = now
-
-func _tick_sprint() -> void:
-	if player == null or player.get("move_speed") == null:
-		return
-	if _base_speed < 0.0:
-		_base_speed = player.move_speed
-	if _sprint and not Input.is_action_pressed("move_forward"):
-		_sprint = false
-	player.move_speed = _base_speed * (SPRINT_MULT if _sprint else WALK_MULT)
-
-## 旁觀的玩家不能飛進海裡：鏡頭最低只能貼在海面上面一點
-func _keep_above_sea() -> void:
-	if player == null or world.get("sea_level") == null:
-		return
-	var low: float = float(world.sea_level) - 0.8        # 鏡頭在身體上面 1.65 公尺，所以鏡頭大約在海面上 0.85 公尺
-	if player.global_position.y < low:
-		player.global_position.y = low
-		var v = player.get("velocity")
-		if v is Vector3 and (v as Vector3).y < 0.0:
-			player.set("velocity", Vector3((v as Vector3).x, 0.0, (v as Vector3).z))
 
 ## 倒下的敵人頭上那條空血條不留著（重試之後活過來會再出現）
 func _hide_dead_bars() -> void:
@@ -1766,35 +1989,50 @@ func _hide_dead_bars() -> void:
 ## 家豪在這個大關只有三顆心（共用設定是五顆；一顆心 = HEART_HP 點血）
 const BIRD_HEARTS := 3
 
-# 水霧、煙霧和星光面向鏡頭時會忽略父節點的縮放，預熱時會在畫面中央閃一下。
-# 只縮小預熱副本的面片，保留材質預熱和場景裡的特效大小。
-func _watch_warm_root(node: Node) -> void:
-	if node.name in [&"WebPerfWarm", &"WebPerfWarmLit"]:
-		node.child_entered_tree.connect(_shrink_warm_effect)
+# 準備、開打的配樂和所有音效都在 sfx.gd。晚餐插曲沒有散布授權，公開匯出時會排除（export_presets.cfg），沒有它也能正常結算。
+const DINNER := "res://levels/liuchiyu/assets/audio/dinner_short.ogg"
+var _dinner_song: AudioStreamPlayer
 
-func _shrink_warm_effect(node: Node) -> void:
-	if node is MeshInstance3D:
-		var material := node.material_override as ShaderMaterial
-		if not material or not material.shader or material.shader.resource_path != "res://levels/liuchiyu/shaders/oil_star_glow.gdshader":
-			return
-	elif not node is CPUParticles3D:
+## 只處理本關鏡頭前的預熱樣本。朝向鏡頭的粒子及螢幕特效會忽略父節點縮放，
+## 所以直接縮小樣本的四邊形，保留材質預熱，場上的水霧、煙和星光不受影響。
+func _watch_warm_group(group: Node) -> void:
+	if group.name in [&"WebPerfWarm", &"WebPerfWarmLit"]:
+		group.child_entered_tree.connect(_shrink_warm_quad)
+
+func _shrink_warm_quad(sample: Node) -> void:
+	if not sample.has_meta(&"warm_key") or not (sample is CPUParticles3D or sample is MeshInstance3D):
 		return
-	if not node.mesh is QuadMesh:
-		return
-	var quad := node.mesh.duplicate() as QuadMesh
-	quad.size = Vector2.ONE * 0.0005
-	node.mesh = quad
+	if sample.mesh is QuadMesh:
+		var quad := sample.mesh.duplicate() as QuadMesh
+		quad.size *= 0.0005
+		sample.mesh = quad
 
 func _level_setup() -> void:
 	super()
-	camera.child_entered_tree.connect(_watch_warm_root)
+	camera.child_entered_tree.connect(_watch_warm_group)
 	_chapter_sfx = ChapterSfx.new()
 	_chapter_sfx.name = "ChapterSfx"
 	add_child(_chapter_sfx)
 	phase_changed.connect(_sound_phase_changed)
+	if ResourceLoader.exists(DINNER):
+		_dinner_song = AudioStreamPlayer.new()
+		_dinner_song.stream = load(DINNER)
+		_dinner_song.volume_db = -15.0
+		_dinner_song.process_mode = Node.PROCESS_MODE_PAUSABLE
+		add_child(_dinner_song)
 	if bird:
 		bird.max_hp = BIRD_HEARTS * HEART_HP
 		bird.hp = bird.max_hp
+	# 只調整模型和游標辨識範圍，不改移動、攻擊距離或傷害。
+	for f in all_fighters():
+		f.node.scale *= FIGURE_SCALE
+	use_view_toggle = false
+	player.move_speed *= 1.9
+	player.set_physics_process(false)
+	player.set_process_unhandled_input(false)
+	player.call("_set_looking", false)
+	_pointer = get_viewport().get_mouse_position()
+	get_viewport().size_changed.connect(_resize_overview)
 	show_tutorial = false
 	auto_next = false        # 過關後家豪沿著島上的路走到下一小關（自己的流程），不用共用的自動出發
 	if SHOW_HANDS and hands == null and camera:
@@ -1806,21 +2044,26 @@ func _level_setup() -> void:
 		f.kick_damage = HIT_FULL
 		f.heavy_damage = HIT_FULL
 	_build_sand()
-	_start_tut.call_deferred()
 	# 上一小關交代要介紹的新道具（只介紹這一次）
 	_gift_id = String(Engine.get_meta("liuchiyu_new_item", ""))
 	if _gift_id != "":
 		Engine.remove_meta("liuchiyu_new_item")
 		_gift_queue.append(_gift_id)
+	elif _stage_no() == 2:
+		# 從選關地圖直接進北岸，也要介紹雷。
+		_gift_queue.append("thunder")
+	# 第一小關一開始：先介紹「風」，再介紹「夜晚」。只在第一次進來的時候演，重來不再演
 	if _stage_no() == 1 and not Engine.get_meta("liuchiyu_intro_gifts", false):
 		Engine.set_meta("liuchiyu_intro_gifts", true)
-		# 風和夜晚不再演介紹卡：新手引導會帶玩家真的按一次（各小關的 _tutorial_steps()）
+		_gift_queue.append("wind")
+		_gift_queue.append("night")
+		_gift_plain = 2             # 一開始這兩行只寫名字，不寫「新的神蹟」（本來就有的，不是新拿到的）
+		_night_shown = false
 	# 敵人腳下的紅色扇形（偵測範圍）不畫了；他們還是看得到家豪，只是畫面上不顯示
 	for f in enemies:
 		if f.cone != null:
 			f.cone.queue_free()
 			f.cone = null
-	_start_intro()
 
 ## 共用道具沒有 hint，在這裡補
 const ITEM_HINTS := {"feed": "按一下左鍵：撒飼料，把家豪引過去"}
@@ -1890,7 +2133,7 @@ func _tick_item_hint(dt: float) -> void:
 	if _hint_t > 0.0:
 		_hint_t -= dt
 	# 位置跟「現在還無法使用」那種提示一樣：畫面最下面中間的一行（那種提示出現的時候這一行先讓位）
-	_hint_label.visible = _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not tut_on() and not _gift_playing() and _gift_queue.is_empty() and _gift_wait <= 0.0
+	_hint_label.visible = not _exploring and not world.night and _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_wait <= 0.0
 	if _hint_label.visible:
 		var vs := get_viewport().get_visible_rect().size
 		_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1898,275 +2141,36 @@ func _tick_item_hint(dt: float) -> void:
 		_hint_label.position = Vector2(0.0, vs.y - NOTE_BOTTOM - 30.0)
 		_hint_label.modulate.a = clampf(_hint_t / 0.5, 0.0, 1.0)
 
-## 準心沒有指到地面的時候（例如看著天空或海），就當成指著正前方 10 公尺的地面
-func _ahead_point() -> Vector3:
-	var fwd := -camera.global_basis.z
-	fwd.y = 0.0
-	if fwd.length() < 0.05:
-		fwd = -camera.global_basis.y        # 垂直往下看：用畫面的「上方」當前方
-		fwd.y = 0.0
-	return ground(camera.global_position + fwd.normalized() * 10.0)
-
 ## 這一關可以用道具互動的東西：[{"pos": 底部的位置, "h": 多高, "r": 準心離它多近算指到}]
 ## 高的東西（樹、風車）準心通常是指在它身上，視線穿過去落地的點會在它後面很遠；所以要另外算「視線有沒有經過它」
 func _aim_targets() -> Array:
 	return []
 
 ## 準心現在指的地方：視線經過某個可以互動的東西，就當成指著它（回傳它底部的位置）；
-## 不然就是視線落地的點；沒落地（看著天空、海）就是正前方 10 公尺
+## 不然就是視線落地的點；沒落地時取游標在海平面上的位置
 func _aim_p() -> Vector3:
+	if _dragging:
+		return _source
 	_update_aim()
-	var o := camera.global_position
-	var d := -camera.global_basis.z
-	var ground_t: float = (aim_point - o).length() if aim_point != null else INF
-	var best_t := INF
-	var best := Vector3.ZERO
-	for t in _aim_targets():
-		var y := 0.0
-		while y <= float(t.h):
-			var q: Vector3 = t.pos + Vector3(0.0, y, 0.0)
-			var along := clampf((q - o).dot(d), 0.0, 80.0)
-			# 地面比它近很多的話，是指著它前面的地上，不算
-			if along < best_t and along < ground_t + 3.0 and ((q - o) - d * along).length() <= float(t.r):
-				best_t = along
-				best = t.pos
-			y += 0.5
-	if best_t < INF:
-		return best
-	return aim_point if aim_point != null else _ahead_point()
+	var target: Variant = _target_under_pointer()
+	if target != null:
+		return target
+	if aim_point != null:
+		return aim_point
+	var d := _aim_ray()
+	return camera.global_position + d * (camera.global_position.y / maxf(-d.y, 0.001))
 
-## 按一下施放：準心指到可以互動的東西就對著它放；風、雨這種不用指到地面的（道具裡寫 var any_aim := true）也照樣放
+## 點擊施放：準心指到可以互動的東西就對著它放。
 func try_cast() -> bool:
 	_update_aim()
 	if _direct_blocked():
 		toast(DIRECT_MSG, 1.4)        # 雷不能直接劈人、風不能直接吹人
 		return false
-	var p := _aim_p()
-	if aim_point == null and p == _ahead_point() and not (selected >= 0 and selected < items.size() and items[selected].get("any_aim") == true):
-		return super()
-	return cast(selected, p)
-
-## 開場預覽、星星特寫、跟拍時，Tab 的俯看切換先不作用（共用的 scripts/battle/view_toggle.gd）
-func _view_blocked() -> bool:
-	return _camera_borrowed() or super()
-
-# ------------------------------------------------------------------ 新手引導：帶玩家真的用一次（格式見 levels/forest/do_guide.gd）
-
-const DoGuide := preload("res://levels/forest/do_guide.gd")
-var tut: DoGuide
-static var _tut_done := {}           # 這次開遊戲已經做完（或跳過）引導的小關
-
-func _tutorial_steps() -> Array:
-	return []
-
-func tut_on() -> bool:
-	return tut != null and tut.active()
-
-func _start_tut() -> void:
-	var key := String(get_parent().scene_file_path)
-	if _tut_done.has(key) or (_automated_run() and not Engine.has_meta("liuchiyu_tut_force")):
-		return
-	var list := _tutorial_steps()
-	if list.is_empty():
-		return
-	tut = DoGuide.new()
-	tut.name = "DoGuide"
-	add_child(tut)
-	tut.finished.connect(func(_skipped): _tut_done[key] = true)
-	tut.begin(self, list)
-
-## 島嶼預覽、介紹卡、過場在播：引導先等著
-func guide_wait() -> bool:
-	return _camera_borrowed() or _gift_playing() or not _gift_queue.is_empty() or _leaving
-
-## 引導：指給玩家看的沙地——從鏡頭往那裡吹，下風處正好有人；都沒有＝null
-func tut_sand() -> Variant:
-	var eye := player.global_position
-	var best = null
-	var far := 1e9
-	for s in _sand:
-		var dir := ((s.pos as Vector3) - eye) * Vector3(1, 0, 1)
-		if s.cd > 0.0 or dir.length() < 1.0:
-			continue
-		for f in enemies:
-			if f.alive() and _in_sand_cloud(s, dir.normalized(), f.pos) and dir.length() < far:
-				best = s.pos
-				far = dir.length()
-	return best
-
-## 按 C 的視角。這個大關全靠準心（風、雷、夜晚都要鎖著游標），跟拍時滑鼠和準心照舊
-var hero_view: Node
-
-func _build_view_toggle() -> void:
-	super()
-	hero_view = HeroView.new()
-	hero_view.name = "HeroView"
-	hero_view.setup(player, camera, func() -> Vector3: return bird.node.global_position if bird else player.global_position, _view_area)
-	# 「神不能直接干預凡人」：準心碰到家豪的身體就不能施法 → 鏡頭抬高，準心從他頭頂上面過去；場地也比較大，離遠一點
-	hero_view.lift = 1.35
-	hero_view.back = 6.6
-	hero_view.tilt = -0.34
-	hero_view.running = func() -> bool: return phase != Phase.PREPARE
-	hero_view.facing = func() -> float: return bird.yaw
-	hero_view.floor_y = func(x: float, z: float) -> float: return world.height_at(x, z)
-	hero_view.foes = func() -> Array:
-		var out := []
-		for f in enemies:
-			if f.alive() and not f.data.get("hidden", false):
-				out.append(f.node.global_position)
-		return out
-	hero_view.clear_dist = _clear_dist
-	hero_view.pose = func() -> Transform3D:
-		return hero_view.crowd_pose(bird.yaw + PI if phase == Phase.PREPARE else player.global_rotation.y, 26.0, 11.0, 26.0)
-	hero_view.borrowed = _camera_borrowed
-	hero_view.hush = func() -> bool: return _won() or _gift_playing()
-	hero_view.blocked = func() -> bool:
-		return _camera_borrowed() or defeat_shown or (phase == Phase.ENDED and not _won()) or (view != null and (view.busy or view.overview))
-	hero_view.yield_to = func() -> bool: return view != null and (view.busy or view.overview)
-	if _corner_keys and _corner_keys.get_child_count() > 0:
-		if _tab_hint:                 # 角落只提一個視角按鍵；Tab 俯看照樣可以按（寫在 H 的說明裡）
-			_tab_hint.queue_free()
-			_tab_hint = null
-		_corner_keys.get_child(0).add_child(hero_view.key_hint(17))
-	add_child(hero_view)
-
-## 跟拍時會整個擋住家豪的東西：[[底部的位置, 半徑, 多高], ...]，各小關自己列（樹幹、風車、滾石）
-func _view_blocks() -> Array:
-	return []
-
-## 跟在家豪後面時：從他身上往鏡頭看，幾公尺之後會被山坡、樹幹、滾石擋住
-func _clear_dist(from: Vector3, to: Vector3) -> float:
-	var full := from.distance_to(to)
-	var best: float = hero_view.ground_clear(from, to)
-	var a := Vector2(from.x, from.z)
-	var b := Vector2(to.x, to.z)
-	var flat := maxf(a.distance_to(b), 0.01)
-	for o in _view_blocks():
-		var q := Vector2(o[0].x, o[0].z)
-		var r: float = o[1]
-		var n := Geometry2D.get_closest_point_to_segment(q, a, b)
-		if n.distance_to(q) >= r or a.distance_to(q) < r:
-			continue
-		var k := (n.distance_to(a) - sqrt(r * r - n.distance_squared_to(q))) / flat
-		if lerpf(from.y, to.y, k) < o[0].y + float(o[2]):
-			best = minf(best, full * k - 0.4)
-	return best
+	return cast(selected, _aim_p())
 
 ## 鏡頭現在是不是被過場借走了（這時候神的手收起來）。小關有自己的過場就覆寫，記得 or super()
 func _camera_borrowed() -> bool:
-	return _cut_t > 0.0 or _follow_pos != null or _intro_t >= 0.0
-
-# ---------------------------------------------------------------- 一開始的島嶼預覽（像賽車遊戲開賽前繞場地的鏡頭）
-
-## 每一段鏡頭：[從哪裡, 到哪裡, 一開始看哪裡, 最後看哪裡, 幾秒]（島座標）；一段結束直接切到下一段。
-## 最後一段的終點會換成「家豪背後」，接回平常開場的鏡頭
-const INTRO_SHOTS := [
-	# 從海上高高地繞著整座島看
-	[Vector3(84.0, 40.0, 54.0), Vector3(36.0, 46.0, 72.0), Vector3(22.0, 6.0, 2.0), Vector3(12.0, 8.0, 0.0), 4.2],
-	# 沿著北岸（第二關）低飛，往高原和火山（第三關）看過去
-	[Vector3(74.0, 20.0, -40.0), Vector3(40.0, 27.0, -30.0), Vector3(38.0, 3.0, -16.0), Vector3(-6.0, 20.0, 4.0), 3.8],
-	# 從南邊的海上往南岸（第一關）飛下去，停在家豪背後
-	[Vector3(58.0, 34.0, 70.0), Vector3(43.0, 14.0, 34.0), Vector3(40.0, 8.0, 10.0), Vector3(43.0, 1.0, 19.0), 4.0],
-]
-var _intro_t := -1.0             # 預覽播到第幾秒（< 0 = 沒在播）
-var _intro_hud := {}             # 預覽時藏起來的畫面元件 → 原本有沒有顯示
-
-## 進到第一小關（整個大關的開頭）時播一次；重來（R）不會再播
-func _start_intro() -> void:
-	if _stage_no() != 1 or player == null or DisplayServer.get_name() == "headless":
-		return
-	_intro_t = 0.0
-	player.set_physics_process(false)
-	if hands:
-		hands.hide_now()        # 預覽的時候完全不要看到神的手（原本會留在畫面上淡出）
-	# 右下角：Space 跳過（跟要塞那一關進場鏡頭的提示同一種樣子）
-	_skip_layer = CanvasLayer.new()
-	_skip_layer.layer = 40
-	_skip_layer.set_meta("intro_keep", true)        # 預覽時別的介面都收起來，這個要留著
-	add_child(_skip_layer)
-	var pill := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(1.0, 0.973, 0.906, 0.94)
-	sb.border_color = Color(UIStyle.INK, 0.35)
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(14)
-	sb.content_margin_left = 14.0
-	sb.content_margin_right = 14.0
-	sb.content_margin_top = 6.0
-	sb.content_margin_bottom = 6.0
-	pill.add_theme_stylebox_override("panel", sb)
-	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pill.add_child(UIStyle.key_hint("Space", "跳過"))
-	pill.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	pill.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	pill.offset_right = -24.0
-	pill.offset_bottom = -22.0
-	_skip_layer.add_child(pill)
-
-var _skip_layer: CanvasLayer
-
-func _end_intro() -> void:
-	if _intro_t < 0.0:
-		return
-	_intro_t = -1.0
-	if _skip_layer and is_instance_valid(_skip_layer):
-		_skip_layer.queue_free()
-	_skip_layer = null
-	for n in _intro_hud:
-		if is_instance_valid(n):
-			n.visible = _intro_hud[n]
-	_intro_hud.clear()
-	if crosshair:
-		crosshair.visible = true
-	if player:
-		player.set_physics_process(true)
-		_aim_camera(_behind_bird(), bird.pos + Vector3(0.0, bird.air + 1.0, 0.0))
-
-## 預覽時畫面上只留風景：道具欄、準心、星星數、敵人圓點都先收起來
-func _intro_hide_hud() -> void:
-	var list: Array = [get_node_or_null("../HUD")]
-	for c in get_children():
-		if c is CanvasLayer and not c.has_meta("intro_keep"):
-			list.append(c)
-	for n in list:
-		if n != null and not _intro_hud.has(n) and n != _defeat_layer:
-			_intro_hud[n] = n.visible
-			n.visible = false
-
-func _tick_intro(dt: float) -> void:
-	if _intro_t < 0.0:
-		return
-	if phase != Phase.PREPARE:
-		_end_intro()        # 已經開打了（例如測試直接開始）就不播
-		return
-	_intro_hide_hud()
-	if crosshair:
-		crosshair.visible = false
-	if _preview:
-		_preview.visible = false        # 地上那一圈瞄準的白環也先不畫
-	_intro_t += dt
-	var off := Vector3(world._off.x, 0.0, world._off.y)
-	var t := _intro_t
-	for i in INTRO_SHOTS.size():
-		var sh: Array = INTRO_SHOTS[i]
-		var dur: float = sh[4]
-		if t > dur:
-			t -= dur
-			continue
-		var k := t / dur
-		var a: Vector3 = sh[0] + off
-		var b: Vector3 = sh[1] + off
-		var la: Vector3 = sh[2] + off
-		var lb: Vector3 = sh[3] + off
-		if i == INTRO_SHOTS.size() - 1:
-			# 最後一段：慢慢停下來，剛好停在平常開場的位置
-			b = _behind_bird()
-			lb = bird.pos + Vector3(0.0, bird.air + 1.0, 0.0)
-			k = 1.0 - pow(1.0 - k, 2.5)
-		_aim_camera(a.lerp(b, k), la.lerp(lb, k))
-		return
-	_end_intro()
+	return _cut_t > 0.0 or _follow_pos != null
 
 ## 道具真的放出去了，手就動一下（按住型的在 _hold_tick 裡處理）
 func cast(i: int, p: Vector3) -> bool:
@@ -2182,8 +2186,6 @@ func _go_next() -> void:
 	mark_goal(_stage_no(), "clear")      # 出發去下一關 = 這一關過關了（這一幀就換場景，等不到每一畫面的檢查）
 	var n := _next_stage()
 	_save_state()        # 把這一關的機關現在的樣子記下來，下一關看過來還是這個樣子
-	if world.has_method("remember_camera"):
-		world.remember_camera()      # 下一關從鏡頭現在的位置接著飛，不會跳回起點
 	Engine.set_meta("stage_id", "liuchiyu/%d" % n)
 	Engine.set_meta("next_scene", "res://levels/liuchiyu/stage_%d/stage.tscn" % n)
 	# 第一小關只有風，第二小關多了雷：交代下一小關一進去就介紹這個新道具
@@ -2191,20 +2193,19 @@ func _go_next() -> void:
 		Engine.set_meta("liuchiyu_new_item", "thunder")
 	get_tree().change_scene_to_file.call_deferred("res://levels/liuchiyu/stage_%d/stage.tscn" % n)
 
-## 過關、而且可以走了之後：鏡頭飛進下一小關的空地就直接接下去
-# ---------------------------------------------------------------- 按 H 的說明卡：南方要飛，列的鍵跟北方不一樣
+## 暫停選單和說明卡只列這一關實際可用的操作。
+func help_list() -> Array:
+	return _key_rows() + [["WASD", "查看時移動"], ["滑鼠", "轉動視角"], ["空白", "上升"], ["Shift", "下降"], ["H", "說明"], ["R", "重來"], ["M", "地圖"], [PauseMenu.pause_key(), "選單"]]
 
-## 共用的說明卡第一頁是「這一關」：一句話＋這一關會用到的幾個鍵（完整按鍵表在暫停選單）。
-## 這個大關要飛過去現場放神蹟；「夜晚」不在技能欄裡（另外一格、按住右鍵），所以這裡自己列
-## 只有一個神蹟就不列換神蹟的鍵
 func _key_rows() -> Array:
-	var rows: Array = [["WASD", "飛（空白 上升）"], ["LMB", "放神蹟"]]
+	var rows: Array = [["左鍵", "從物件往外拖曳吹風"]]
 	if items.size() > 1:
+		rows[0][1] = "選雷點擊，選風拖曳"
 		rows.append(["1～%d" % items.size(), "換神蹟"])
 	if _night_shown:
-		rows.append(["右鍵", "按住變晚上"])
-	rows.append(["C", "跟著家豪／看全場"])
+		rows.append(["右鍵", "按住看提示"])
 	rows.append(["Enter", "開打"])
+	rows.append(["Tab", "切換視角，按住暫看"])
 	return rows
 
 # ---------------------------------------------------------------- 提示字（「要開打後才能用」「神不能直接干預凡人」…）
@@ -2220,7 +2221,7 @@ var _note_t := 0.0
 ## 改成畫面最下面中間小小的一行白字，過一下淡掉。所有 toast() 都走這裡，不再顯示中間那一顆。
 func toast(text: String, dur: float) -> void:
 	if text in POP_INSTEAD:
-		return        # 這幾個事件改成在那個人頭上跳大字（見 pop_word），底下不再重複一行小字
+		return        # 這幾個事件改成在角色旁邊顯示（見 pop_word），底下不再重複一行小字
 	if _note_label == null:
 		var layer := CanvasLayer.new()
 		layer.layer = 20
@@ -2361,14 +2362,13 @@ func _tick_zaps(dt: float) -> void:
 
 # ---------------------------------------------------------------- 介紹道具（第一小關：風、夜晚；第二小關多了「雷」）
 
-## 這個大關是即時的（開打之前就能飛、開打之後農夫一直在走），所以介紹道具不能把畫面停住、也不能要人按鍵：
-## 畫面下方浮一行字幕（左邊道具的小圖示，旁邊名字和一句用法），停幾秒自己換下一個，最後淡掉。
+## 小卡在畫面下方轉一圈，旁邊顯示名稱和用法，最後飛進技能欄。
 ## 不蓋住畫面中間（準心在那裡）、不把背景變暗、不藏技能欄；Enter 照常是開打。
 ## （以前是畫面正中央一張大卡片轉一圈、背景變暗，按 Enter 才跳過，新手以為遊戲當掉了）
 const GIFT_LINE := 3.4           # 一行字幕停幾秒
 const GIFT_FADE := 0.3           # 淡入、淡出各幾秒
 const GIFT_GAP := 0.25           # 兩行之間空多久
-const GIFT_ICON := 40.0          # 字幕左邊的道具圖示多大
+const GIFT_FLY := 0.55           # 卡片飛回技能欄的時間
 const GIFT_ABOVE := 36.0         # 字幕在「提示字」那一行上面多高（提示字出現的時候兩行不會疊在一起）
 
 var _gift_id := ""               # 這一小關一進來要介紹的新道具（上一小關離開時交代的）
@@ -2376,12 +2376,12 @@ var _gift_queue: Array = []      # 排隊等著介紹的（道具的 id；"night
 var _night_shown := true         # 「夜晚」那一格現在可不可以露出來（還沒介紹到它之前先藏著）
 ## 「夜晚」不是技能欄裡的道具，介紹的時候名字和說明寫在這裡
 const NIGHT_NAME := "夜晚"
-const NIGHT_HINT := "按住右鍵：變成晚上，可以互動的東西會發光"
+const NIGHT_HINT := "按住右鍵，查看機關和操作提示"
 var _gift_plain := 0             # 接下來幾行只寫道具的名字（一開始的風和夜晚，本來就有的，不是新拿到的）
 var _gift := {}                  # 正在講的那一行：{t: 講了幾秒, i: 第幾個道具（-1 = 夜晚）}
 var _gift_wait := 0.0            # 下一行還要等多久
 var _gift_row: HBoxContainer     # 字幕（第一次用的時候建，之後重複用）
-var _gift_icon: TextureRect
+var _gift_card: ItemCard
 var _gift_name: Label
 var _gift_desc: Label
 
@@ -2398,13 +2398,9 @@ func _build_gift_row() -> void:
 	_gift_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_gift_row.visible = false
 	layer.add_child(_gift_row)
-	_gift_icon = TextureRect.new()
-	_gift_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_gift_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_gift_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_gift_icon.custom_minimum_size = Vector2(GIFT_ICON, GIFT_ICON)
-	_gift_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_gift_row.add_child(_gift_icon)
+	_gift_card = ItemCard.new(null)
+	_gift_card.visible = false
+	layer.add_child(_gift_card)
 	_gift_name = Label.new()
 	_gift_name.label_settings = UIStyle.ls(26, Color("f6c445"), 8, Color(0.08, 0.08, 0.08))
 	_gift_name.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2428,10 +2424,11 @@ func _start_gift(i: int) -> void:
 	else:
 		_gift_name.text = "新的神蹟：%s" % gift_name
 	_gift_desc.text = NIGHT_HINT if night else _item_hint(i)
-	_gift_icon.texture = NightIcon.new().icon if night else (items[i].icon_tex if items[i].icon_tex != null else items[i].icon)
+	_gift_card.frame.border_color = UIStyle.INK if night else UIStyle.accent()
+	_gift_card.icon.texture = _night_slot.icon.texture if night else (items[i].icon_tex if items[i].icon_tex != null else items[i].icon)
 	_gift_row.reset_size()
 	if night:
-		_night_shown = true         # 夜晚那一格從現在開始露出來（跟著字幕一起跳一下）、右鍵從現在開始有作用
+		_night_shown = true
 		if help_popup:
 			help_popup.set_pages(_tutorial_pages())        # 說明卡上也多一列「右鍵」
 	elif _hotbar:
@@ -2443,14 +2440,33 @@ func _start_gift(i: int) -> void:
 func _night_ok() -> bool:
 	return phase == Phase.PREPARE or (_won() and not defeat_shown)
 
-## 每一畫面：講完一行換下一行；夜晚那一格在講到它的時候跳一下
+func _animate_gift(t: float) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var i: int = _gift.i
+	var fly := smoothstep(GIFT_LINE - GIFT_FLY, GIFT_LINE, t)
+	var pop := smoothstep(0.0, GIFT_FADE, t)
+	var spin := smoothstep(0.08, 0.78, t)
+	var center := Vector2((vs.x - _gift_row.size.x) * 0.5, vs.y - NOTE_BOTTOM - GIFT_ABOVE - 33.0)
+	var home := _night_slot.position if i < 0 else _hotbar.global_position + Vector2(7.0 + i * Hotbar.S, 0.0 if i == selected else 7.0)
+	_gift_row.position = center + Vector2(68.0, -_gift_row.size.y * 0.5)
+	_gift_row.modulate.a = pop * (1.0 - smoothstep(0.0, 0.45, fly))
+	_gift_card.rotation = TAU * spin
+	_gift_card.scale = Vector2.ONE * lerpf(1.45 * pop + 0.16 * sin(pop * PI), 1.0, fly)
+	_gift_card.position = (center - _gift_card.pivot_offset).lerp(home, fly) - Vector2(0, 54.0 * sin(fly * PI))
+
+## 自由查看或按住右鍵時，暫停介紹，回到俯視後接著播放。
 func _tick_gift(dt: float) -> void:
+	if _exploring or world.night or defeat_shown or _leaving:
+		if _gift_row:
+			_gift_row.visible = false
+			_gift_card.visible = false
+		return
 	if _gift.is_empty():
 		if _gift_wait > 0.0:
 			_gift_wait -= dt
 			return
 		# 等技能欄建好、島嶼預覽播完才開始
-		if _gift_queue.is_empty() or _hotbar == null or _intro_t >= 0.0:
+		if _gift_queue.is_empty() or _hotbar == null:
 			return
 		if _gift_queue[0] == "night" and not _night_ok():
 			return        # 打得正激烈的時候不介紹夜晚（等打贏再講）
@@ -2464,19 +2480,13 @@ func _tick_gift(dt: float) -> void:
 				return
 		return
 	_gift.t += dt
-	var t: float = _gift.t
-	var vs := get_viewport().get_visible_rect().size
-	_gift_row.visible = not defeat_shown and not _leaving and _intro_t < 0.0
-	_gift_row.position = Vector2((vs.x - _gift_row.size.x) * 0.5, vs.y - NOTE_BOTTOM - GIFT_ABOVE - _gift_row.size.y)
-	_gift_row.modulate.a = clampf(t / GIFT_FADE, 0.0, 1.0) * clampf((GIFT_LINE - t) / GIFT_FADE, 0.0, 1.0)
-	if int(_gift.i) < 0 and _night_slot:
-		_night_slot.pivot_offset = _night_slot.size * 0.5
-		_night_slot.scale = Vector2.ONE * (1.0 + 0.18 * absf(sin(t * 5.0)) * clampf((GIFT_LINE - t) / 1.0, 0.0, 1.0))
-	if t >= GIFT_LINE:
+	_gift_row.visible = true
+	_gift_card.visible = true
+	_animate_gift(_gift.t)
+	if _gift.t >= GIFT_LINE:
 		_gift = {}
 		_gift_row.visible = false
-		if _night_slot:
-			_night_slot.scale = Vector2.ONE
+		_gift_card.visible = false
 		_gift_wait = GIFT_GAP
 		if _gift_queue.is_empty():
 			_hint_sel = -1              # 都介紹完了，底下那行道具說明再浮出來一次
@@ -2486,18 +2496,21 @@ func _tick_gift(dt: float) -> void:
 const SHOW_AIM_RING := false
 
 func _process(dt: float) -> void:
+	# 網頁版的滑鼠鎖定有時到進場後才生效，俯視時仍要讓游標自由移動。
+	if _exploring:
+		_tick_exploring()
+	elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		player.call("_set_looking", false)
 	super(dt)
 	if not SHOW_AIM_RING and _preview:
 		_preview.visible = false        # 共用程式每一畫面會把它打開，這裡再關掉
 	_hide_texts()
 	_hide_dead_bars()
+	if not _pops.is_empty():
+		_place_pops()
 	_tick_night()
-	_tick_sprint()
-	_keep_above_sea()
-	_tick_follow(dt)
-	_tick_intro(dt)
-	if phase == Phase.PREPARE:
-		_hold_tick(dt)        # 按 Enter 之前也能用「準備階段也能按」的按住型道具（變成晚上）
+	if _chapter_sfx:
+		_chapter_sfx.set_weather(String(_held_item.id) if _held_item != null else "")
 	_tick_gift(dt)
 	_tick_zaps(dt)
 	_tick_item_hint(dt)
@@ -2510,16 +2523,12 @@ func _process(dt: float) -> void:
 	_tick_aim_mark()
 	if hands:
 		# 鏡頭被借走（拿星星的小過場、跟著家豪走去下一關）的時候把手收起來
-		hands.show_hands(not _camera_borrowed())
-	if _leaving or not _won() or _next_stage() <= 0 or not _can_leave():
-		return
-	if _walking_out():
-		return        # 鏡頭正跟著家豪走：等他自己走完再換關，不要因為鏡頭先進了下一關的範圍就切走
-	if player and world.has_method("in_zone") and world.in_zone(_next_stage(), player.global_position.x, player.global_position.z):
-		_go_next()
+		hands.show_hands(not _exploring and not _camera_borrowed())
 
 func _level_step_ended(dt: float) -> void:
 	super(dt)
+	if not _won() and _dragging:
+		_cancel_drag()
 	if _post_cd > 0.0:
 		_post_cd -= dt
 	if _won():
@@ -2529,7 +2538,7 @@ func _level_step_ended(dt: float) -> void:
 			_step_follow(dt)
 	if not _won() or _next_stage() <= 0:
 		return
-	# 不跳「過關」的結算、也不問要不要去下一關：島是連在一起的，玩家自己飛過去就接下去。
+	# 不跳「過關」的結算、也不問要不要去下一關：家豪沿著島上的路走到下一關。
 	# 只在畫面最上面那一行留一句接下來要做什麼
 	_summary_panel.visible = false
 	_phase_label.text = _next_hint()
@@ -2541,10 +2550,17 @@ func _level_step_ended(dt: float) -> void:
 
 func _level_reset() -> void:
 	super()
-	if _dinner_song:
-		_dinner_song.stop()
+	_set_exploring(false)
+	if _view_hint == null and _corner_keys:
+		var hint := UIStyle.key_hint("Tab", "自由查看", 14)
+		UIStyle.outline_hint_labels(hint)
+		_corner_keys.get_child(0).add_child(hint)
+		_view_hint = hint.get_child(-1)
+	ComicPop.clear(self)
+	_pops.clear()
 	_stun_t = 0.0
-	_held_item = null
+	_cancel_drag()
+	_follow_pos = null
 	_win_seen = false
 	_win_t = -1.0
 	_sand_said_t = -100.0
@@ -2558,9 +2574,8 @@ func _level_reset() -> void:
 	_opened = false
 	_exit_i = 0
 	_crossed = false
-	if _cut_t > 0.0:
-		_cut_t = 0.0
-		_end_star_cut()
+	_cut_t = 0.0
+	_overview()
 	_star_stage = 0
 	_star_fx = -1.0
 	# 這一小關的星星：重試不會把已經拿到的星星收回去，只是把還沒拿到的放回原位
@@ -2577,7 +2592,7 @@ func _level_reset() -> void:
 	if world and world.has_method("close_barrier"):
 		world.close_barrier()
 
-# ---------------------------------------------------------------- 農夫錯開加入（新手先有時間學飛、瞄準）
+# ---------------------------------------------------------------- 農夫錯開加入（新手先有時間瞄準）
 
 ## 哪幾個農夫晚一點才加入：{名字: 開打後第幾秒}。各小關覆寫（沒寫的人一開打就照常）。
 ## 加入之前他們在忙自己的巡邏：聽不到打鬥聲、也不會轉頭看家豪；聽到的打鬥聲會記著，時間一到就趕過來。
@@ -2661,23 +2676,6 @@ func _tick_blind(f: Fighter, dt: float) -> void:
 func play_sfx(key: String) -> void:
 	if _chapter_sfx:
 		_chapter_sfx.play(key)
-
-# 倒下時保留原本的提示音。鏡頭切到晚餐桌時才唱，每次落敗只播一次。
-# 晚餐畫面上不要還掛著左上角的星星紙卡（評審：輸了還看得到亮著的星，以為有拿到）
-func _show_defeat() -> void:
-	var first_reveal := not defeat_shown
-	super()
-	if _star_layer:
-		_star_layer.visible = false
-	if not first_reveal:
-		return
-	if not _dinner_song:
-		_dinner_song = AudioStreamPlayer.new()
-		_dinner_song.stream = preload("res://levels/liuchiyu/assets/audio/dinner_short.ogg")
-		_dinner_song.volume_db = -15.0
-		_dinner_song.process_mode = Node.PROCESS_MODE_PAUSABLE
-		add_child(_dinner_song)
-	_dinner_song.play()
 
 func _sound_phase_changed(value: String) -> void:
 	if _chapter_sfx == null:

@@ -1,5 +1,5 @@
 extends "res://scripts/items/item.gd"
-## 神蹟「風」：按住左鍵，從神（鏡頭）所在的位置朝準心的方向一直吹。
+## 神蹟「風」：從物件按住左鍵拖曳，沿地面水平吹風。
 ## 風不會直接對人有任何作用（跟雷一樣：神不能直接干預凡人，只能動場地上的東西）：
 ##   - 對著場地上的「沙地」吹：沙子被捲起來順著風飛出去，下風處的人被沙子吹進眼睛，好幾秒看不見、站在原地，
 ##     家豪可以趁機偷襲。沙地一直都在，隔一小段時間可以再吹一次。家豪不受沙子影響。
@@ -27,11 +27,11 @@ var _held := 0.0               # 這一次已經連續按住多久
 func _init() -> void:
 	id = "wind"
 	name = "風"
-	tutorial = "按住左鍵，朝準心的方向一直吹風。\n風不能直接吹人，但吹得動場地上的東西。\n對著沙地吹，沙子會順著風飛出去，下風處的敵人好幾秒看不見。"
+	tutorial = "在物件上按住左鍵，往想吹的方向拖曳。\n風不能直接吹人，但吹得動場地上的東西。\n對著沙地吹，沙子會順著風飛出去，下風處的敵人好幾秒看不見。"
 	color = Color(0.75, 0.92, 1.0)
 	radius = GUST_RADIUS
 	cooldown = 0.0
-	hint = "按住左鍵：朝準心一直吹風"
+	hint = "在沙地或物件上按住左鍵，往想吹的方向拖曳"
 	# 像素風圖示：三道捲起來的風
 	icon = PixelIcon.make([
 		".............",
@@ -52,7 +52,7 @@ func _init() -> void:
 ## 關掉「把人往後推」（用法：WindItem.new().no_push().uses(0, -1)）
 func no_push():
 	push = false
-	tutorial = "按住左鍵，朝準心的方向一直吹風。
+	tutorial = "在物件上按住左鍵，往想吹的方向拖曳。
 風不能直接吹人，但吹得動場地上的東西。
 對著沙地吹，沙子會順著風飛出去，下風處的敵人好幾秒看不見。"
 	return self
@@ -110,7 +110,7 @@ func hold_end(_bt) -> void:
 	if _fx and is_instance_valid(_fx):
 		_fx.emitting = false
 
-## 風的樣子：一條一條從神這裡飛向準心的白線
+## 風的樣子：一條一條從物件水平吹出的白線
 func _streaks(bt, p: Vector3, dir: Vector3) -> void:
 	if _fx == null or not is_instance_valid(_fx):
 		# 細長的方條（不是面片），從哪個角度看都是一條線；長邊會順著飛的方向
@@ -136,14 +136,7 @@ func _streaks(bt, p: Vector3, dir: Vector3) -> void:
 		_fx.scale_amount_min = 0.6
 		_fx.scale_amount_max = 1.4
 		bt.fx_root.add_child(_fx)
-	# 白線從神（鏡頭）這裡出發，一路吹向準心指的地方：人在高處，風就從高處吹下去
-	# 方向就是玩家現在看的方向：抬頭看，白線就往上飛
-	var from: Vector3 = bt.camera.global_position
-	var dist := (p - from).length()
-	var d3: Vector3 = -bt.camera.global_basis.z
-	if d3.length() < 0.5:
-		d3 = dir
-	_fx.direction = d3
-	_fx.lifetime = clampf(dist / 20.0, 0.45, 1.6)        # 飛到準心那邊差不多就消失
-	_fx.global_position = from + d3 * 2.5 - Vector3(0.0, 0.5, 0.0)
+	# 白線和機關共用同一個水平向量。
+	_fx.direction = dir
+	_fx.global_position = p + Vector3.UP * 1.3
 	_fx.emitting = true

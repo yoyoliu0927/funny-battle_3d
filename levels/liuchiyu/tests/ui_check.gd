@@ -4,7 +4,7 @@ extends SceneTree
 ## 檢查：
 ##   - 打贏第一小關的那一刻：「過關」那顆星馬上亮、畫面上方跳出「過關！」
 ##   - 道具介紹是畫面下方的字幕：開打之後照樣自己一行一行換完，不用按鍵、戰局照常在跑
-##   - 第三小關豪王登場：特寫自己結束、四句台詞自己換完，不用按 Enter
+##   - 第三小關豪王登場：登場後鏡頭固定、四句台詞自己換完，不用按 Enter
 ##   - 準心指著人變成紅色 ✕；家豪在畫面外面的時候畫面邊上有箭頭
 ##   - 輸了的提示不會講到「飼料」（這個大關沒有飼料）
 ## 全部通過印出 LIUCHIYU UI: ALL PASS，結束代碼是 0。
@@ -53,6 +53,25 @@ func _go() -> void:
 	print("LIUCHIYU UI: %s" % ("ALL PASS" if fails == 0 else "FAILED (%d)" % fails))
 	quit(fails)
 
+func _mouse(at: Vector2, down: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.position = at
+	ev.pressed = down
+	root.push_input(ev, true)
+
+func _move(at: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = at
+	root.push_input(ev, true)
+
+func _tab(down: bool) -> void:
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_TAB
+	ev.keycode = KEY_TAB
+	ev.pressed = down
+	root.push_input(ev, true)
+
 func _stage1() -> void:
 	_clear_meta()
 	await _load(1)
@@ -61,30 +80,104 @@ func _stage1() -> void:
 	_tick()
 	var title = bt._star_rows.get_child(0) if bt._star_rows and bt._star_rows.get_child_count() > 0 else null
 	_check("左上角清單的標題是「目標」", title != null and String(title.text) == "目標")
-	# 說明卡的鍵：第一小關的風和夜晚由新手引導帶著做（stage_1 的 _tutorial_steps()），不再播字幕，所以一進來就列右鍵
-	_check("說明卡一開始就列右鍵和 C", _has_key(bt._key_rows(), "右鍵") and _has_key(bt._key_rows(), "C") and bt._night_shown)
+	# 說明卡的鍵：夜晚還沒介紹之前不列右鍵（技能欄旁邊也還沒有那一格）
+	_check("夜晚介紹之前說明卡不列右鍵", not _has_key(bt._key_rows(), "右鍵") and not bt._night_shown)
 	_check("只有一個神蹟的時候說明卡不列換神蹟的鍵", not _has_key(bt._key_rows(), "1～"))
+	# 模擬預熱時掛到鏡頭前的霧氣，確認只縮小預熱的副本。
+	var warm := Node3D.new()
+	warm.name = "WebPerfWarm"
+	bt.camera.add_child(warm)
+	var smoke := CPUParticles3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.6, 2.6)
+	smoke.mesh = quad
+	smoke.set_meta(&"warm_key", "P|測試")
+	warm.add_child(smoke)
+	_check("預熱的煙霧不會變成大方塊，原本粒子大小不變", smoke.mesh.size.x < 0.002 and quad.size.is_equal_approx(Vector2(2.6, 2.6)))
+	warm.free()
+	# 準備階段：風、夜晚依序播放，不用按鍵
 	_tick(30)
-	_check("第一小關不再播風和夜晚的字幕（引導會教）", not bt._gift_playing() and bt._gift_queue.is_empty())
-	var steps: Array = bt._tutorial_steps()
-	_check("引導教了夜晚和風", steps.any(func(st): return st.get("key", "") == "rmb_hold") and steps.any(func(st): return st.get("item", "") == "wind"))
-	# 開打之後也不會有介紹跳出來打斷
+	_check("準備階段介紹「風」（字幕）", bt._gift_playing() and bt._gift_row != null and bt._gift_row.visible)
+	if bt._gift_playing():
+		var card = bt._gift_card
+		_check("風的圖示出現在旋轉中的道具卡", card.visible and card.icon.texture == bt.items[0].icon and card.rotation > 0 and card.rotation < TAU)
+		var stamp: float = bt._gift.t
+		_tab(true)
+		_tab(false)
+		_tick(10)
+		_check("自由查看暫時收起介紹，不消耗動畫時間", not card.visible and bt._gift.t == stamp)
+		_tab(true)
+		_tab(false)
+		bt.world.night = true
+		bt._tick_gift(0.5)
+		_check("看右鍵提示時暫停道具介紹", not card.visible and bt._gift.t == stamp)
+		bt.world.night = false
+		_tick()
+		_check("返回後繼續播放卡片", card.visible and bt._gift.t > stamp)
+	if bt._gift_row:
+		var mid: float = bt._gift_row.position.y + bt._gift_row.size.y * 0.5
+		_check("道具介紹不蓋住畫面中間", mid > vs.y * 0.7, "（字幕中心在畫面高度的 %.0f%%）" % (mid / vs.y * 100.0))
+	var start_x: float = bt._gift_card.position.x
+	_tick(155)
+	_check("風的卡片飛入左下角道具欄", bt._gift_card.visible and bt._gift_card.position.x < start_x - 20)
+	_tick(55)
+	_check("第二張卡片顯示夜晚圖示", bt._gift_card.visible and bt._gift_card.icon.texture == bt._night_slot.icon.texture)
 	var t := 0.0
+	while (bt._gift_playing() or not bt._gift_queue.is_empty()) and t < 15.0:
+		_tick()
+		t += DT
+	_check("準備階段就把風和夜晚講完，不用按鍵", not bt._gift_playing() and bt._gift_queue.is_empty(), "（%.1f 秒）" % t)
+	_check("介紹完夜晚那一格露出來、說明卡多一列右鍵", bt._night_shown and _has_key(bt._key_rows(), "右鍵"))
+	# 開打之後才輪到夜晚：打得正激烈的時候不講，打贏才講
+	_clear_meta()
+	await _load(1)
 	bt.start()
+	t = 0.0
 	while t < 12.0 and bt.phase == bt.Phase.RUNNING:
 		_tick()
 		t += DT
-		if bt._gift_playing():
+		if bt._gift_playing() and int(bt._gift.i) < 0:
 			break
-	_check("開打之後不會有介紹在打架中跳出來", not bt._gift_playing(), "（看了 %.1f 秒）" % t)
+	_check("開打之後夜晚的介紹不會在打架中跳出來", not (bt._gift_playing() and int(bt._gift.i) < 0) and not bt._night_shown, "（看了 %.1f 秒）" % t)
+	# 經過視窗輸入流程，測起點、方向和 R 重來後是否仍為固定俯視。
+	bt.reset()
+	bt.start()
+	var pose: Transform3D = bt.camera.global_transform
+	_tab(true)
+	_tab(false)
+	_check("輕按 Tab 進入自由查看", bt._exploring and bt.player.is_physics_processing() and bt.player.looking)
+	bt.player.global_position += Vector3(2, 1, -3)
+	_mouse(vs * 0.5, true)
+	_mouse(vs * 0.5, false)
+	_check("查看時不會誤吹", not bt._dragging and bt.casts.is_empty())
+	_tab(true)
+	_tab(false)
+	_check("再按 Tab 回到同一個俯視位置", not bt._exploring and not bt.player.looking and bt.camera.global_transform.is_equal_approx(pose))
+	_tab(true)
+	bt._tab_down_ms = Time.get_ticks_msec() - 500
+	_tab(false)
+	_check("長按 Tab 放開即返回", not bt._exploring and not bt.player.is_physics_processing())
+	var rock: Vector3 = bt._aim_targets()[0].pos + Vector3.UP
+	var from: Vector2 = bt.camera.unproject_position(rock)
+	var toward := Vector3(-5, 0, -4)
+	_mouse(from, true)
+	_tick()
+	_check("只按住還沒拖曳不會誤吹", bt._dragging and not bt._rock_rolling)
+	_move(bt.camera.unproject_position(rock + toward))
+	_tick(2)
+	_check("風從滾石起吹，水平方向跟著拖曳", bt._rock_rolling and bt._rock_dir.dot(toward.normalized()) > 0.999 and bt._rock_dir.y == 0)
+	_check("吹風時鏡頭不移動", bt.camera.global_transform.is_equal_approx(pose))
+	bt.reset()
+	_check("重來取消吹風，仍是俯視", not bt._dragging and not bt.player.is_physics_processing() and bt.camera.global_transform.is_equal_approx(pose))
+	_mouse(from, false)
 	# 準心：開打後指著農夫 → 紅色 ✕；指著空地 → 一般的圈
 	bt.reset()
 	bt.start()
 	var f = bt.enemies[0]
-	bt._aim_camera(f.pos + Vector3(0.0, 2.5, 7.0), f.pos + Vector3(0.0, 1.0, 0.0))
+	bt._pointer = bt.camera.unproject_position(f.pos + Vector3.UP)
 	_tick()
 	_check("準心指著農夫變成紅色 ✕", bt._aim_mark != null and bt._aim_mark.blocked)
-	bt._aim_camera(Vector3(0.0, 6.0, 20.0), Vector3(0.0, 0.0, 24.0))
+	bt._pointer = vs * 0.1
 	_tick()
 	_check("準心指著沒有人的地方不是 ✕", bt._aim_mark != null and not bt._aim_mark.blocked)
 	# 家豪在畫面外：鏡頭背對他
@@ -164,6 +257,21 @@ func _stage1() -> void:
 	_check("一陣沙吹到好幾個人，台詞只說一次", said == 1, "（說了 %d 次）" % said)
 	# 第 5 輪評審之後：同一個字畫面上只留一個（scripts/ui/comic_pop.gd），三個人一起中招只跳一次「看不見！」
 	_check("被沙子吹到時跳一個「看不見！」（同一個字不重複）", blind_pops == 1, "（%d 個）" % blind_pops)
+	var blind = _pop_of("看不見！")
+	bt.pop_word("偷襲！", bt.enemies[0])
+	var sneak = _pop_of("偷襲！")
+	if blind != null and sneak != null:
+		var first: Rect2 = blind.c.get_global_rect()
+		var second: Rect2 = sneak.c.get_global_rect()
+		_check("戰鬥提示保持小尺寸，兩個同時出現也不重疊", blind.c.visible and sneak.c.visible and first.size.y <= 45 and second.size.y <= 45 and not first.intersects(second))
+		var clear := true
+		for unit in bt.all_fighters():
+			var torso: Vector2 = bt.camera.unproject_position(unit.pos + Vector3.UP)
+			if first.has_point(torso) or second.has_point(torso):
+				clear = false
+		_check("看不見和偷襲兩個提示都避開人物", clear)
+	else:
+		_check("看不見和偷襲可以同時顯示", false)
 	_check("沙子吹到農夫就拿到第二顆星（跟過關分開）", bt.goal_done(1, "feat") and not bt.goal_done(1, "clear") and bt._stage_goals()[1][1])
 	_tick(int((bt.SAND_SAY_GAP + 0.2) / DT))
 	var first_line: String = bt.SAND_LINES[0]
@@ -223,21 +331,6 @@ func _pop_of(text: String):
 			return e
 	return null
 
-## 第一小關打贏之後：吹倒枯樹才會往下走，做到之前紙條和箭頭要一直在
-func _stage1_todo() -> void:
-	_clear_meta()
-	await _load(1)
-	bt.start()
-	for e in bt.enemies:
-		e.hp = 0.0
-		e.set_state("dead")
-	_tick(int(20.0 / DT))
-	bt._tick_next_slip()
-	_check("打贏 20 秒後還看得到「吹倒枯樹」的紙條和箭頭", bt._next_slip != null and bt._next_slip.visible and bt._tree_mark.visible)
-	bt.world.wind_gust(bt.world.dead_tree_pos(), Vector3(0, 0, -1))
-	bt._tick_next_slip()
-	_check("樹倒了就收掉", bt._next_slip != null and not bt._next_slip.visible and not bt._tree_mark.visible)
-
 ## 第二小關一進來介紹「雷」：字幕講到一半按 Enter 就是開打（以前 Enter 會被拿去跳過介紹卡）
 func _stage2_gift() -> void:
 	_clear_meta()
@@ -245,6 +338,7 @@ func _stage2_gift() -> void:
 	await _load(2)
 	_tick(10)
 	_check("第二小關介紹新的神蹟「雷」", bt._gift_playing() and bt._gift_name != null and bt._gift_name.text == "新的神蹟：雷")
+	_check("雷的卡片有圖示", bt._gift_card != null and bt._gift_card.visible and bt._gift_card.icon.texture == bt.items[0].icon)
 	var ev := InputEventAction.new()
 	ev.action = "battle_start"
 	ev.pressed = true
@@ -256,9 +350,23 @@ func _stage2_gift() -> void:
 	_tick(10)
 	_check("開打後介紹照樣講完（不停住）", bt._gift_playing() and bt.time > 0.1)
 
+	# 前景枯樹不能搶走後排樹幹及水灘的落雷。
+	for i in bt._trees.size():
+		var trunk: Vector3 = bt._trees[i].pos + Vector3.UP * 3.0
+		_move(bt.camera.unproject_position(trunk))
+		_check("點中第 %d 棵樹幹" % (i + 1), bt.flat_dist(bt._aim_p(), trunk) < 0.1)
+	for pool in bt.world.zone_pools(2):
+		_move(bt.camera.unproject_position(pool.center))
+		_check("點中水灘 %s" % pool.center, bt.flat_dist(bt._aim_p(), pool.center) < 0.1)
+	var wind_slot: Vector2 = bt._hotbar.global_position + Vector2(128, 44)
+	_mouse(wind_slot, true)
+	_mouse(wind_slot, false)
+	_check("點選道具格切換到風，不會誤放雷", bt._held_id() == "wind" and bt.casts.is_empty())
+
 func _stage3() -> void:
 	_clear_meta()
 	await _load(3)
+	var pose: Transform3D = bt.camera.global_transform
 	bt.start()
 	for e in bt.enemies:
 		if e.kind != "knight":
@@ -287,7 +395,8 @@ func _stage3() -> void:
 		last = knight.pos
 		if bt._boss_line >= bt.BOSS_LINES.size() and not bt._boss_talking():
 			break
-	_check("豪王登場的特寫自己結束", cut_end >= 0.0 and cut_end <= bt.BOSS_CUT_TIME + 0.2, "（%.1f 秒）" % cut_end)
+	_check("豪王登場後保持俯視", pose.is_equal_approx(bt.camera.global_transform))
+	_check("豪王登場緩衝時間結束", cut_end >= 0.0 and cut_end <= bt.BOSS_CUT_TIME + 0.2, "（%.1f 秒）" % cut_end)
 	_check("四句台詞不用按 Enter 自己說完", bt._boss_line >= bt.BOSS_LINES.size() and not bt._boss_talking(), "（%.1f 秒）" % (t - landed_t))
 	_check("台詞還在說的時候戰局照常在跑（豪王會走過來）", moved > 1.0, "（走了 %.1f 公尺）" % moved)
 	# 豪王的臉：對話框、右上角敵人欄都是頭盔騎士（不是草帽農夫、不是共用的高帽老闆）
@@ -353,3 +462,18 @@ func _tips() -> void:
 		await _load(n)
 		var tip: String = bt._defeat_tip()
 		_check("第%d小關輸了的提示不講飼料" % n, not tip.contains("飼料") and tip != "", "（%s）" % tip)
+
+## 第一小關打贏之後：吹倒枯樹才會往下走，做到之前紙條和箭頭要一直在
+func _stage1_todo() -> void:
+	_clear_meta()
+	await _load(1)
+	bt.start()
+	for e in bt.enemies:
+		e.hp = 0.0
+		e.set_state("dead")
+	_tick(int(20.0 / DT))
+	bt._tick_next_slip()
+	_check("打贏 20 秒後還看得到「吹倒枯樹」的紙條和箭頭", bt._next_slip != null and bt._next_slip.visible and bt._tree_mark.visible)
+	bt.world.wind_gust(bt.world.dead_tree_pos(), Vector3(0, 0, -1))
+	bt._tick_next_slip()
+	_check("樹倒了就收掉", bt._next_slip != null and not bt._next_slip.visible and not bt._tree_mark.visible)

@@ -72,8 +72,6 @@ var _boss_phase := false                 # 已經打到騎士這一段了：輸�
 var _plane: Node3D
 var _boss_cut := -1.0                    # 騎士登場的特寫播了幾秒（< 0 = 沒在播）
 var _boss_line := 0                      # 下一句要說第幾句（說完 = BOSS_LINES.size()）
-var _boss_back := Transform3D.IDENTITY
-var _boss_head := 0.0
 var _boss_line_t := -1.0                 # 這一句已經出現幾秒了（< 0 = 沒在說話）
 var _kn_cd := 0.0                        # 騎士還要等多久才能再打
 var _bird_mode := 0                      # 家豪對騎士：0 衝過去啄、1 被打飛、2 逃開
@@ -96,6 +94,16 @@ func _make_items() -> Array:
 	]
 
 ## 晚上會閃藍綠色的光的東西：火山、小湖（岩漿掉進去會變成鵝卵石）
+func _night_targets() -> String:
+	if _held_id() == "thunder":
+		_mark_night(world.volcano_top(), "火山口", true)
+		for pool in world.zone_pools(3):
+			_mark_night(pool.center + Vector3.LEFT * 3.5, "湖水", true)
+		return "雷　劈湖水電敵人，或劈火山口再按 2 吹岩漿球"
+	if not _bombs.is_empty():
+		return "風　拖曳控制岩漿球方向，放開讓它落下"
+	return "風　從沙地往敵人拖曳，或按 1 選雷劈火山口"
+
 func _glow_nodes() -> Array:
 	var out: Array = [[world.volcano_node(), true]]
 	for pool in world.zone_pools(3):
@@ -184,7 +192,7 @@ func _knight() -> Fighter:
 func _boss_talking() -> bool:
 	return _boss_line_t >= 0.0
 
-## 騎士落地：鏡頭拉到他面前拍一下（鏡頭原本的位置先記下來），同時開始說第一句
+## 豪王登場時保留台詞與緩衝時間，不移動玩家的俯視鏡頭。
 func _start_boss_cut() -> void:
 	var knight := _knight()
 	if knight:
@@ -193,10 +201,6 @@ func _start_boss_cut() -> void:
 	if player == null or _boss_cut >= 0.0:
 		return
 	_boss_cut = 0.0
-	_boss_back = player.global_transform
-	var head := player.get_node_or_null("Head") as Node3D
-	_boss_head = head.rotation.x if head else 0.0
-	player.set_physics_process(false)
 
 func _end_boss_cut() -> void:
 	if _boss_cut < 0.0:
@@ -209,13 +213,6 @@ func _end_boss_cut() -> void:
 		_bird_t = FLEE_TIME
 		_pecked = false
 		_kn_cd = KNIGHT_CD        # 豪王剛講完話，也要一下子才出手（不然家豪剛好站在旁邊就白挨一下）
-	if player:
-		player.global_transform = _boss_back
-		var head := player.get_node_or_null("Head") as Node3D
-		if head:
-			head.rotation.x = _boss_head
-		player.set("velocity", Vector3.ZERO)
-		player.set_physics_process(true)
 
 ## 說下一句。對話框已經在畫面上的話直接換字，不要每一句都重新滑上來
 func _say_boss_line(knight: Fighter) -> void:
@@ -230,7 +227,6 @@ func _say_boss_line(knight: Fighter) -> void:
 	_boss_line_t = 0.0
 
 ## 每一畫面：台詞照時間一句一句換（說完最後一句，對話框自己滑下去）；
-## 特寫的時候鏡頭擺在騎士斜前方、比他矮一點往上看，時間到就還給玩家
 func _tick_boss_cut() -> void:
 	var knight := _knight()
 	if _boss_line_t >= 0.0:
@@ -249,13 +245,6 @@ func _tick_boss_cut() -> void:
 	if _boss_cut >= BOSS_CUT_TIME:
 		_end_boss_cut()
 		return
-	var fwd := Vector3(sin(knight.yaw), 0.0, cos(knight.yaw))
-	var side := Vector3(fwd.z, 0.0, -fwd.x)
-	_aim_camera(knight.pos + fwd * 4.4 + side * 1.7 + Vector3(0.0, 1.7, 0.0), knight.pos + Vector3(0.0, 2.1, 0.0))
-
-## 騎士登場的特寫也算鏡頭被借走：神的手收起來
-func _camera_borrowed() -> bool:
-	return _boss_cut >= 0.0 or super()
 
 ## 劈火山的時候烏雲拉得很高（雷道具會問）：不然噴出來的岩漿球會被烏雲擋住
 func thunder_cloud_height(p: Vector3) -> float:
@@ -325,28 +314,9 @@ func _knight_strike(f: Fighter) -> void:
 	bird.kb_vel = Vector3.ZERO
 	bird.set_state("fly")
 
-## 新手引導（格式見 levels/forest/do_guide.gd）
-func _tutorial_steps() -> Array:
-	return [
-		{"start": true, "say": "開始，雷和風要開打後才能用"},
-		{"run": true, "slow": true, "item": "thunder", "at": func(): return world.volcano_top(), "r": 5.0, "act": "劈下去！", "why": "用雷劈火山口，岩漿會噴出來", "done": func(): return not _bombs.is_empty()},
-		{"run": true, "slow": true, "item": "wind", "hold": true, "at": _tut_lava, "r": 3.0, "why": "把岩漿吹到敵人頭上", "done": func(): return not _bombs.is_empty() and _wind_t > 0.0},
-	]
-
-## 引導：岩漿在天上的時候，指著離它最近的敵人旁邊（準心直接指著人不能起風）
-func _tut_lava() -> Variant:
-	if _bombs.is_empty():
-		return null
-	var from: Vector3 = _bombs[0].pos
-	var best: Fighter = null
-	for f in enemies:
-		if f.alive() and not f.data.get("hidden", false) and (best == null or flat_dist(f.pos, from) < flat_dist(best.pos, from)):
-			best = f
-	return null if best == null else ground(best.pos.lerp(Vector3(from.x, best.pos.y, from.z), 0.35))
-
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
-	return ["用雷劈火山口，岩漿球飛出來之後按住風，把它吹到敵人身上或湖裡。雷和風都不能直接對人用；對著沙地吹風，沙子會讓下風處的敵人看不見。敵人站在湖水裡的時候用雷劈湖，也能把他電倒。"]
+	return ["用雷劈火山口，岩漿球飛出來之後切換到風，按住左鍵拖曳，把它吹到敵人身上或湖裡。雷和風都不能直接對人用；對著沙地吹風，沙子會讓下風處的敵人看不見。敵人站在湖水裡的時候用雷劈湖，也能把他電倒。"]
 
 ## 最後一關過了：整個大關拿到幾顆星星（每一小關三顆：過關、用神蹟做到的事、場上那顆星星）
 func _win_line() -> String:
@@ -367,7 +337,7 @@ func _prepare_hint() -> String:
 func _defeat_tip() -> String:
 	if _boss_phase:
 		return "提示：豪王的盔甲怕熱：把岩漿球吹到他頭上；他走進湖裡的時候，用雷劈湖也行。"
-	return "提示：雷劈火山口噴出岩漿球，按住風把它吹到農夫頭上，再放開讓它掉下去。"
+	return "提示：雷劈火山口噴出岩漿球，選風，拖曳把它吹到農夫頭上，再放開讓它掉下去。"
 
 # ---------------------------------------------------------------- 開場、重試
 
@@ -1207,8 +1177,13 @@ func _level_visuals() -> void:
 	if not world.has_method("volcano_set"):
 		return
 	world.volcano_set(1.0)        # 岩漿一直是滿的，等雷來劈
+	# 讓噴到左上方的岩漿球保持可見，球離開後就恢復目標卡。
+	var card := _star_rows.get_parent() as Control if _star_rows else null
+	var over_card := false
 	for b in _bombs:
 		var p: Vector3 = b.pos
+		if card and card.get_global_rect().grow(35.0).has_point(camera.unproject_position(p)):
+			over_card = true
 		if is_instance_valid(b.node):
 			(b.node as Node3D).global_position = p
 		if is_instance_valid(b.mark):
@@ -1220,6 +1195,8 @@ func _level_visuals() -> void:
 			# 底下是湖水（會變成石頭）或是有敵人（會燙到）：圈變綠色，不然是紅色
 			var mat := (b.mark as MeshInstance3D).material_override as StandardMaterial3D
 			mat.albedo_color = MARK_GREEN if wet or _over_enemy(p) else MARK_RED
+	if card:
+		card.modulate.a = 0.18 if over_card else 1.0
 	for pl in _pools:
 		(pl.mat as ShaderMaterial).set_shader_parameter("heat", clampf(1.0 - pl.t / POOL_TIME, 0.0, 1.0))
 	_tick_boss_cut()
