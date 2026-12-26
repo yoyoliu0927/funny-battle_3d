@@ -27,7 +27,7 @@ const CLOSEUP_LEAD := 2.4               # 打雷前多久鏡頭就開始飛去�
 const CLOSEUP_FLY := 1.1                # 鏡頭飛過去要幾秒
 const CLOSEUP_HOLD := 3.2               # 雷劈下來之後，特寫再停多久才把鏡頭還給玩家（這段時間底下有一行提示）
 const BOLT_HINT := "枯樹被雷劈開了……好像可以用風把它吹倒？"
-const BOLT_HINT_TIME := 6.0             # 提示停幾秒（特寫結束、鏡頭還給玩家之後還會再留一下）
+const BOLT_HINT_TIME := CLOSEUP_HOLD    # 特寫的時候那行小字停多久；鏡頭還給玩家之後換 _todo_after_win() 那張一直掛著的紙條
 const WHEEL_FLY := 9.0                  # 葉片飛出去多遠（風車在盆地邊上，要飛進盆地裡）
 const WHEEL_TIME := 1.1                 # 飛幾秒落地
 const WHEEL_CRUSH := 5.0                # 落地時砸到多大一圈（葉片很大）
@@ -395,6 +395,33 @@ func _end_closeup() -> void:
 		player.set("velocity", Vector3.ZERO)
 
 var _closeup_fly := 0.0        # 鏡頭飛去枯樹已經飛了幾秒
+
+## 樹被雷劈開、還沒倒：告訴玩家下一步，樹上面掛一個箭頭（以前只有一行小字，幾秒就不見，會不知道要做什麼）
+func _todo_after_win() -> String:
+	var on: bool = _bolt_done and not _closeup and _won() and world.tree_in_reach(world.dead_tree_pos())
+	if on and _tree_mark == null:
+		_tree_mark = MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.75
+		cone.bottom_radius = 0.0
+		cone.height = 1.3
+		_tree_mark.mesh = cone
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(1.0, 0.76, 0.12)
+		m.no_depth_test = true
+		m.disable_fog = true
+		m.render_priority = 20
+		_tree_mark.material_override = m
+		_tree_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(_tree_mark)
+	if _tree_mark:
+		_tree_mark.visible = on
+		if on:
+			_tree_mark.global_position = world.dead_tree_pos() + Vector3(0.0, 5.0 + 0.4 * sin(Time.get_ticks_msec() * 0.005), 0.0)
+	return "對準河邊的枯樹，按住左鍵往對岸吹，把它吹倒當橋" if on else ""
+
+var _tree_mark: MeshInstance3D
 
 ## 雷劈下來之後，技能欄上面浮一行小字提示（用的是道具說明那一行字，過幾秒自己淡掉）
 func _show_bolt_hint() -> void:

@@ -46,6 +46,7 @@ func _tick(n := 1) -> void:
 
 func _go() -> void:
 	await _stage1()
+	await _stage1_todo()
 	await _stage2_gift()
 	await _stage3()
 	await _tips()
@@ -222,6 +223,21 @@ func _pop_of(text: String):
 			return e
 	return null
 
+## 第一小關打贏之後：吹倒枯樹才會往下走，做到之前紙條和箭頭要一直在
+func _stage1_todo() -> void:
+	_clear_meta()
+	await _load(1)
+	bt.start()
+	for e in bt.enemies:
+		e.hp = 0.0
+		e.set_state("dead")
+	_tick(int(20.0 / DT))
+	bt._tick_next_slip()
+	_check("打贏 20 秒後還看得到「吹倒枯樹」的紙條和箭頭", bt._next_slip != null and bt._next_slip.visible and bt._tree_mark.visible)
+	bt.world.wind_gust(bt.world.dead_tree_pos(), Vector3(0, 0, -1))
+	bt._tick_next_slip()
+	_check("樹倒了就收掉", bt._next_slip != null and not bt._next_slip.visible and not bt._tree_mark.visible)
+
 ## 第二小關一進來介紹「雷」：字幕講到一半按 Enter 就是開打（以前 Enter 會被拿去跳過介紹卡）
 func _stage2_gift() -> void:
 	_clear_meta()
@@ -232,6 +248,8 @@ func _stage2_gift() -> void:
 	var ev := InputEventAction.new()
 	ev.action = "battle_start"
 	ev.pressed = true
+	for k in 12:
+		bt._entry._process(0.1)       # 剛進關 1 秒內的 Enter 不算（entry_help.gd），先過了再按
 	bt._input(ev)
 	bt._unhandled_input(ev)
 	_check("介紹中按 Enter 直接開打", bt.phase == bt.Phase.RUNNING)

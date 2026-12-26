@@ -275,9 +275,10 @@ func _update(s: Dictionary, dt: float) -> void:
 	var why := String(s.get("why", ""))
 	if _miss >= 0.0:
 		_miss -= dt
-		_target = null
+		if _left(id) == 0:
+			_target = null
 		_show("R", "沒放到圈圈裡，按 R 重放", "", "miss")
-		if _miss < 0.0:
+		if _miss < 0.0 and _left(id) == 0:
 			_next()
 		return
 	if _used(id).size() > _base and not s.has("done"):
@@ -286,6 +287,10 @@ func _update(s: Dictionary, dt: float) -> void:
 				_next()
 			else:
 				_miss = MISS_T
+			return
+		if not _running():                       # 還有得放：提醒一下，圈圈留著，再放一次也行
+			_base = _used(id).size()
+			_miss = MISS_T
 			return
 	var k := _item_no(id)
 	if int(bt.selected) != k:
@@ -327,6 +332,17 @@ func _blocked(s: Dictionary, dt: float) -> bool:
 	_wall = hit == null or _flat(hit, _target) > float(s.get("r", 1.2))
 	return _wall
 
+## 圈圈的吸力：準備時準心在圈圈裡，東西就放在正中間。
+## 圈圈畫得比「真的有用的範圍」大（才好瞄），以前放在邊邊也算做到了，開打卻會輸
+func snap(p: Vector3) -> Vector3:
+	if not _on or _running() or _check >= 0.0 or i >= steps.size():
+		return p
+	var s: Dictionary = steps[i]
+	if not s.has("item") or s.has("done") or s.get("run", false) or int(bt.selected) != _item_no(String(s.item)):
+		return p
+	var t = _at(s)
+	return t if t != null and _flat(p, t) <= float(s.get("r", 1.2)) else p
+
 func _in_ring(s: Dictionary) -> bool:
 	return bt.aim_point != null and _flat(bt.aim_point, _target) <= float(s.get("r", 1.2))
 
@@ -336,7 +352,7 @@ func _done(s: Dictionary) -> bool:
 	var list := _used(String(s.item))
 	for k in range(_base, list.size()):
 		# 開打後的圈圈會跟著人動、時機也只有一下子：放了就算
-		if s.get("run", false) or _flat(list[k].pos, _target) <= float(s.get("r", 1.2)) + 0.25:
+		if s.get("run", false) or _flat(list[k].pos, _target) <= float(s.get("r", 1.2)):
 			return true
 	return false
 

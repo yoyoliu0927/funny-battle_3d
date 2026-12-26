@@ -25,6 +25,7 @@ const TutArrow := preload("res://scripts/ui/tut_arrow.gd")
 const EnemyFace := preload("res://scripts/ui/enemy_face.gd")
 const PauseMenu := preload("res://scripts/ui/pause_menu.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")   # 全遊戲共用的介面美術（手帳風格）
+const EntryHelp := preload("res://scripts/battle/entry_help.gd")
 const HeartBar := preload("res://scripts/ui/heart_bar.gd")
 const TutorialPopup := preload("res://scripts/ui/tutorial_popup.gd")
 const Coach := preload("res://scripts/ui/coach.gd")      # 當下提示（道具欄上方，做到就收）
@@ -93,6 +94,7 @@ var no_cooldown := false       # 自動驗收用：跳過冷卻
 var no_limit := false          # 自動驗收用：不扣次數
 var show_tutorial := true      # 進關卡時自動播道具教學（關卡可以在 _level_setup() 關掉）
 var aim_point: Variant = null
+var _entry: Node               # 剛進關的小保護（entry_help.gd）
 var aim_error := ""
 var fx_root: Node3D            # 道具、特效都放這底下，重試時一起清掉
 var _fx_timed: Array = []      # 會自己消失的特效 {node, t, life, kind}
@@ -377,6 +379,7 @@ func _ready() -> void:
 	if show_tutorial:
 		_coach_begin()
 	Booth.attach(self)   # 攤位模式才會掛上（閒置計時、自動示範）
+	_entry = EntryHelp.attach(self)
 
 func _ensure_actions() -> void:
 	var map := {"battle_start": [KEY_ENTER, KEY_KP_ENTER], "battle_reset": [KEY_R], "back_to_map": [KEY_M]}
@@ -625,6 +628,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if phase == Phase.ENDED and outcome == "win" and _summary_panel and _summary_panel.visible:
 			_win_enter()   # 過關卡上寫的「下一關 ▶ Enter」（最後一關是「完成 ▶ Enter」＝回地圖）
 			return
+		if _entry != null and _entry.holding():
+			return         # 看劇情時多按的 Enter（見 entry_help.gd）
 		start()
 		return
 	if event.is_action_pressed("battle_reset"):
@@ -675,8 +680,16 @@ func _update_aim() -> void:
 		# 俯看時用滑鼠指的位置瞄準（游標放出來了）
 		var ray: Array = view.mouse_ray()
 		aim_point = world.ray_ground(ray[0], ray[1], 160.0)
+		_snap_aim()
 		return
 	aim_point = world.ray_ground(camera.global_position, -camera.global_basis.z, 70.0)
+	_snap_aim()
+
+## 新手引導的圈圈有吸力：準心在圈圈裡，就當成指著正中間（見 do_guide.gd 的 snap()）
+func _snap_aim() -> void:
+	var g = get("tut")
+	if aim_point != null and g != null:
+		aim_point = g.snap(aim_point)
 
 ## 在準心指到的地面施放目前選的道具
 func try_cast() -> bool:

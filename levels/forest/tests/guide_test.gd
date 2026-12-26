@@ -175,6 +175,7 @@ func _skip_it() -> void:
 func _enter_it() -> void:
 	_forget()
 	await _load()
+	await _wait(1.0)               # 剛進關 1 秒內的 Enter 不算（entry_help.gd）
 	await _key(KEY_ENTER)
 	await _wait(0.3)
 	_ok("教到一半直接按 Enter 就開打", bt.phase == 1)
