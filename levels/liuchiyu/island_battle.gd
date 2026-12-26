@@ -162,12 +162,15 @@ static func mark_goal(n: int, id: String) -> void:
 	all["%d/%s" % [n, id]] = true
 	Engine.set_meta("liuchiyu_goals", all)
 
+## 「過關」要做什麼：只寫「過關」兩個字，第一次玩的人不知道要打倒誰
+const CLEAR_GOAL := ["打倒 3 個農夫", "打倒農夫和守門員", "打倒農夫和豪王"]
+
 ## 這一小關的三顆星：[[文字, 拿到了沒], ...]
 func _stage_goals() -> Array:
 	var n := _stage_no()
 	var where: String = STAR_WHERE[n - 1] if n >= 1 and n <= STAR_WHERE.size() else ""
 	return [
-		["過關", goal_done(n, "clear")],
+		[CLEAR_GOAL[n - 1] if n >= 1 and n <= CLEAR_GOAL.size() else "過關", goal_done(n, "clear")],
 		[String(FEATS[n - 1][0]) if n >= 1 and n <= FEATS.size() else "", goal_done(n, "feat")],
 		["拿到星星：" + where, world.star_taken(n)],
 	]
@@ -691,6 +694,176 @@ func _behind_bird() -> Transform3D:
 	eye.y = maxf(eye.y, world.height_at(eye.x, eye.z) + 1.2)        # 不要鑽進地裡
 	return Transform3D(Basis.looking_at(at - back * START_AHEAD + Vector3(0.0, 0.8, 0.0) - eye), eye)
 
+# ---------------------------------------------------------------- 帶路：現在該做什麼、鏡頭該看哪裡（見 island_guide.gd）
+
+const IslandGuide := preload("res://levels/liuchiyu/island_guide.gd")
+var guide: IslandGuide
+
+## 自動測試不帶（測試要的話設 liuchiyu_guide_force）
+func _guide_on() -> bool:
+	return not _automated_run() or Engine.has_meta("liuchiyu_guide_force")
+
+func _start_guide() -> void:
+	guide = IslandGuide.new()
+	guide.name = "IslandGuide"
+	add_child(guide)
+	guide.setup(self, _stage_no(), _guide_count())
+
+## 這一小關總共教幾件事（紙條右邊的小點）
+func _guide_count() -> int:
+	return 0
+
+## 現在最該做的一件事（格式見 island_guide.gd）；沒有就回傳空的。各小關覆寫
+func guide_move() -> Dictionary:
+	return {}
+
+func guide_did(id: String) -> void:
+	if guide:
+		guide.did(id)
+
+func _knows(id: String) -> bool:
+	return guide == null or guide.knows(id)
+
+## 對著沙地 k 吹：k 附近有還看得見的敵人才值得
+func _sand_foes(k: int) -> Array:
+	if _sand[k].cd > 0.0:
+		return []
+	return enemies.filter(func(f): return f.alive() and not f.data.get("hidden", false) and not _sand_immune.has(f) \
+		and f.kind != "gate" and flat_dist(f.pos, _sand[k].pos) <= SAND_REACH - 0.5)
+
+## 附近最多人的那塊沙地；沒有就 -1
+func _best_sand() -> int:
+	var best := -1
+	var most := 0
+	for k in _sand.size():
+		var n := _sand_foes(k).size()
+		if n > most:
+			most = n
+			best = k
+	return best
+
+func _sand_move(id: String, k: int, why: String, ok: String) -> Dictionary:
+	var c: Vector3 = _sand[k].pos
+	return {"id": id, "item": "wind", "p": c, "at": c + Vector3.UP * 0.2, "r": float(_sand[k].r), "what": "沙地",
+		"hit": func() -> bool: return _held_id() == "wind" and _sand_at(_aim_p()) == k,
+		"why": why, "ok": ok, "see": 2.0, "also": _foe_points(2)}
+
+func _foe_points(n: int) -> Array:
+	var list := enemies.filter(func(f): return f.alive() and not f.data.get("hidden", false) and f.kind != "gate")
+	list.sort_custom(func(a, b): return flat_dist(a.pos, bird.pos) < flat_dist(b.pos, bird.pos))
+	return list.slice(0, n).map(func(f): return f.pos + Vector3.UP * 1.2)
+
+## 帶路要玩家看某個東西：現在看不清楚的話，鏡頭自己飛到看得清楚的地方
+## （回傳 false＝鏡頭正在忙，等一下再來）
+func guide_look(m: Dictionary) -> bool:
+	if hero_view.busy or view.busy:
+		return false
+	if view.overview:
+		if _clear_on_screen(m.at):
+			return true
+		_leave_overview()
+	var pts: Array = [m.at, bird.pos + Vector3(0.0, bird.air + 1.0, 0.0)] if not m.get("alone", false) else [m.at]
+	pts.append_array(m.get("also", []))
+	var vs := get_viewport().get_visible_rect().size
+	if pts.all(_clear_on_screen) and _eye().unproject_position(m.at).y > vs.y * 0.2 and not _other_in_way(_eye().global_position, m.at, m.p):
+		return true
+	hero_view.following = false
+	hero_view._live = false
+	hero_view._go(_frame(pts, null, m.p))
+	return true
+
+func _clear_on_screen(p: Vector3) -> bool:
+	var cam := _eye()
+	if cam.is_position_behind(p) or cam.global_position.distance_to(p) > 48.0:
+		return false
+	var vs := get_viewport().get_visible_rect().size
+	var q := cam.unproject_position(p)
+	if q.x < vs.x * 0.24 and q.y < vs.y * 0.3:        # 左上角的目標卡底下
+		return false
+	return q.x > vs.x * 0.06 and q.x < vs.x * 0.94 and q.y > vs.y * 0.08 and q.y < vs.y * 0.82 and not world.view_blocked(cam.global_position, p)
+
+## 把 pts 全部裝進畫面的鏡頭：繞一圈找樹、山坡擋到最少的那一邊。pts[0] 最重要
+const FRAME_TURNS := [0.0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.7, -1.7, 2.3, -2.3, PI]
+const FRAME_PITCH := [-0.52, -0.72, -0.95]
+const FRAME_RAYS := [Vector2(-0.75, 0.2), Vector2(0.75, 0.2), Vector2(-0.45, -0.25), Vector2(0.45, -0.25), Vector2(0.0, 0.1)]
+const FRAME_NEAR := 11.0         # 離最近的東西至少這麼遠，角色才不會塞滿畫面
+
+## 鏡頭是不是擠在樹叢、樹幹、大石頭裡
+func _crowded(eye: Vector3) -> bool:
+	var at := Vector2(eye.x, eye.z)
+	for o in world.obstacles:
+		var c: Vector2 = o[0]
+		if at.distance_to(c) < float(o[1]) + 3.0 and eye.y < world.height_at(c.x, c.y) + 13.0:
+			return true
+	var cell := Vector2i(floori(at.x / world.OCC_CELL), floori(at.y / world.OCC_CELL))
+	for cx in range(cell.x - 1, cell.x + 2):
+		for cz in range(cell.y - 1, cell.y + 2):
+			for o in world._occ.get(Vector2i(cx, cz), []):
+				if at.distance_to(o[0]) < float(o[1]) + 1.8 and eye.y > float(o[2]) - 1.5 and eye.y < float(o[3]) + 1.5:
+					return true
+	return false
+
+## 從 eye 指著 at 的時候，會不會先指到別的機關（點下去變成點到它）。own = 這個機關自己在哪
+func _other_in_way(eye: Vector3, at: Vector3, own: Vector3) -> bool:
+	for t in _aim_targets():
+		var base: Vector3 = t.pos
+		if flat_dist(base, own) < 1.0:
+			continue
+		var pair := Geometry3D.get_closest_points_between_segments(eye, at + (at - eye).normalized() * 3.0, base, base + Vector3.UP * float(t.h))
+		if pair[0].distance_to(pair[1]) <= float(t.r) + 0.4:
+			return true
+	return false
+
+func _frame(pts: Array, yaw: Variant = null, own: Variant = null) -> Transform3D:
+	var base: float = yaw if yaw != null else player.global_rotation.y
+	var lo: Vector2 = player.get("bounds_min")
+	var hi: Vector2 = player.get("bounds_max")
+	var best: Transform3D
+	var least := INF
+	for pitch: float in FRAME_PITCH:
+		for a: float in FRAME_TURNS:
+			var t: Transform3D = hero_view.fit_pose(pts, base + a, pitch, [0.16, 0.12, 0.24, 0.2])
+			var z := t.basis.z
+			var near := INF
+			for p in pts:
+				near = minf(near, (t.origin - (p as Vector3)).dot(z))
+			t.origin += z * maxf(FRAME_NEAR - near, 0.0)
+			var bad := absf(a) * 0.35 + near * 0.04 + (absf(pitch) - 0.52) * 1.2
+			if bad >= least:
+				continue
+			if t.origin.x < lo.x or t.origin.x > hi.x or t.origin.z < lo.y or t.origin.z > hi.y:
+				bad += 6.0
+			if t.origin.y < world.height_at(t.origin.x, t.origin.z) + 1.5:
+				bad += 8.0
+			if bad < least and _crowded(t.origin):
+				bad += 6.0
+			for i in pts.size():
+				if bad < least and world.view_blocked(t.origin, pts[i]):
+					bad += 6.0 if i == 0 else 2.0
+			if own != null and _other_in_way(t.origin, pts[0], own):
+				bad += 5.0
+			# 靠近鏡頭的地方也要空：不然前景一根大樹幹、一叢樹葉佔掉半個畫面
+			for q: Vector2 in FRAME_RAYS:
+				if bad < least and world.view_blocked(t.origin, t.origin + t.basis * Vector3(q.x, q.y, -1.0) * 11.0, 0.9):
+					bad += 1.6
+			if bad < least:
+				least = bad
+				best = t
+	return best
+
+## 一進場的鏡頭：家豪、敵人和這一關的機關都看得到（以前貼在家豪背後，風車、枯樹擋掉半個畫面，火山口在畫面外面）
+func _start_view() -> Transform3D:
+	var pts: Array = [bird.pos + Vector3.UP]
+	for f in enemies:
+		if not f.data.get("hidden", false) and f.kind != "knight":
+			pts.append(f.pos + Vector3.UP * 1.5)
+	pts.append_array(_start_points())
+	return _frame(pts, bird.yaw + PI)
+
+## 開場還要看得到的機關。各小關覆寫
+func _start_points() -> Array:
+	return []
+
 func _end_star_cut() -> void:
 	_cut_t = 0.0
 	player.global_transform = _cut_back
@@ -1201,6 +1374,17 @@ func _tick_hide_near(dt: float) -> void:
 	var ids: Array = []
 	if phase == Phase.RUNNING and bird and bird.alive() and camera and not _camera_borrowed() and not defeat_shown:
 		ids = world.near_blockers(_eye().global_position, bird.pos + Vector3(0.0, bird.air + 0.6, 0.0), HIDE_NEAR)
+	# 帶路正指著的東西也一樣：擋在前面的樹先藏起來
+	if guide and guide.showing() and guide.now.has("at") and not _camera_borrowed():
+		for id in world.near_blockers(_eye().global_position, guide.now.at, HIDE_NEAR):
+			if not ids.has(id):
+				ids.append(id)
+		# 還有貼在鏡頭前面、從旁邊伸進畫面的樹葉
+		var eye := _eye()
+		for q: Vector2 in FRAME_RAYS:
+			for id in world.near_blockers(eye.global_position, eye.global_position + eye.global_basis * Vector3(q.x, q.y, -1.0) * 9.0, HIDE_NEAR, 2):
+				if not ids.has(id):
+					ids.append(id)
 	world.hide_occluders(ids)
 
 # ---------------------------------------------------------------- 對話框不要壓在家豪身上
@@ -1227,6 +1411,7 @@ func _tick_dialog_place(dt: float) -> void:
 	var vs := get_viewport().get_visible_rect().size
 	var head: Vector3 = bird.pos + Vector3(0.0, bird.air + 1.3, 0.0)
 	var want := _dlg_top
+	var now := false                   # 對話框正蓋著要點的東西：不等了，馬上讓開
 	var sp := Vector2(-1.0, -1.0)
 	if bird.alive() and not _eye().is_position_behind(head):
 		sp = _eye().unproject_position(head)
@@ -1239,8 +1424,16 @@ func _tick_dialog_place(dt: float) -> void:
 		want = true
 	elif sp.y < vs.y * DLG_BACK:
 		want = false
+	if guide and guide.showing() and not (_summary_panel and _summary_panel.visible):
+		want = true        # 帶路的紙條在下面：對話框站到上面，兩張不要疊在一起
+		if guide.now.has("at") and not _eye().is_position_behind(guide.now.at):
+			# 要點的東西也在上面：對話框留在下面，紙條站到它上面（見 island_guide 的 _place_strip）
+			var q := _eye().unproject_position(guide.now.at)
+			if absf(q.x - vs.x * 0.5) < DialogBox.W * 0.5 + 90.0 and q.y < DLG_TOP + DialogBox.H + (DLG_PIC_ROOM if _dialog.pic else 0.0) + 110.0:
+				want = false
+				now = not hero_view.busy
 	# 對話框沒在顯示的時候可以馬上換；顯示中要等停夠久
-	if want != _dlg_top and (_dlg_hold <= 0.0 or not _dialog.visible):
+	if want != _dlg_top and (_dlg_hold <= 0.0 or not _dialog.visible or now):
 		_dlg_top = want
 		_dlg_hold = DLG_HOLD
 	var mode := ("top_pic" if _dialog.pic else "top") if _dlg_top else "bottom"
@@ -1607,6 +1800,7 @@ func blow_sand(p: Vector3) -> void:
 	log_event("風揚起沙地%d的沙" % [k + 1])
 	if phase != Phase.RUNNING:
 		return
+	guide_did("sand_boss" if guide and String(guide.now.get("id", "")) == "sand_boss" else "sand")
 	for f in enemies:
 		if f.data.get("hidden", false) or not f.alive() or _sand_immune.has(f):
 			continue        # 還沒上場的人（例如還在飛機上的騎士）吹不到
@@ -2075,7 +2269,9 @@ func _level_setup() -> void:
 		# 從選關地圖直接進北岸，也要介紹雷。
 		_gift_queue.append("thunder")
 	# 第一小關一開始：先介紹「風」，再介紹「夜晚」。只在第一次進來的時候演，重來不再演
-	if _stage_no() == 1 and not Engine.get_meta("liuchiyu_intro_gifts", false):
+	if _guide_on():
+		_start_guide.call_deferred()          # 帶路會帶玩家真的按一次右鍵、吹一次風，不用再播那兩行字幕
+	elif _stage_no() == 1 and not Engine.get_meta("liuchiyu_intro_gifts", false):
 		Engine.set_meta("liuchiyu_intro_gifts", true)
 		_gift_queue.append("wind")
 		_gift_queue.append("night")
@@ -2111,7 +2307,7 @@ func _todo_after_win() -> String:
 
 func _tick_next_slip() -> void:
 	var t := _todo_after_win()
-	if t == "":
+	if t == "" or (guide and guide.showing()):
 		if _next_slip:
 			_next_slip.visible = false
 		return
@@ -2155,7 +2351,7 @@ func _tick_item_hint(dt: float) -> void:
 	if _hint_t > 0.0:
 		_hint_t -= dt
 	# 位置跟「現在還無法使用」那種提示一樣：畫面最下面中間的一行（那種提示出現的時候這一行先讓位）
-	_hint_label.visible = not world.night and _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_wait <= 0.0
+	_hint_label.visible = not world.night and not (guide and guide.showing()) and _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_wait <= 0.0
 	if _hint_label.visible:
 		var vs := get_viewport().get_visible_rect().size
 		_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2270,7 +2466,7 @@ func toast(text: String, dur: float) -> void:
 		layer.add_child(_note_label)
 	# 共用程式寫的是「雷 要開打後才能用」：這個大關統一說「現在還無法使用」
 	if text.ends_with("要開打後才能用"):
-		text = "現在還無法使用"
+		text = "先按 Enter 開始，才能用神蹟"
 	_note_label.text = text
 	_note_t = dur if text != "" else 0.0
 	# 共用的那顆膠囊收起來（不叫 super，它就不會再被打開；一開始可能是開著的，所以這裡關一次）
@@ -2284,6 +2480,8 @@ func _tick_note(dt: float) -> void:
 	if _note_t > 0.0:
 		_note_t -= dt
 	_note_label.visible = _note_t > 0.0 and not defeat_shown
+	_note_label.offset_bottom = -NOTE_BOTTOM - (guide.room() if guide else 0.0)        # 帶路的紙條在的時候站到它上面
+	_note_label.offset_top = _note_label.offset_bottom - 30.0
 	_note_label.modulate.a = clampf(_note_t / 0.4, 0.0, 1.0)
 
 # ---------------------------------------------------------------- 雷劈在水上：水面爬滿白色的小電光
@@ -2595,7 +2793,7 @@ func _level_reset() -> void:
 		player.set_physics_process(true)
 	if not _start_cam:
 		_start_cam = true
-		var from := _behind_bird()
+		var from := _start_view()
 		_aim_camera(from.origin, from.origin - from.basis.z)
 	_win_seen = false
 	_win_t = -1.0

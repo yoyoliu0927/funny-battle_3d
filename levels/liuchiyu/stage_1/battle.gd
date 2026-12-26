@@ -69,6 +69,62 @@ func _join_at() -> Dictionary:
 func _tutorial_texts() -> Array:
 	return ["點一下沙地、滾石或風車就能起風。"]
 
+## 帶路（格式見 island_guide.gd）：先吹沙地，再吹風車，最後滾石；之後看誰打得到人就提哪一個
+func _guide_count() -> int:
+	return 5
+
+func _start_points() -> Array:
+	return [world.windmill_pos() + Vector3.UP * 4.0, _rock_spot()]
+
+func _rock_spot() -> Vector3:
+	return Vector3(_rock_pos.x, world.height_at(_rock_pos.x, _rock_pos.y) + ROCK_R * 0.85, _rock_pos.y)
+
+func guide_move() -> Dictionary:
+	if phase == Phase.PREPARE:
+		if not _knows("peek"):
+			return {"id": "peek", "key": "右鍵", "say": "按住看看", "why": "會標出哪些東西可以用風去動"}
+		return {"id": "start", "key": "Enter", "say": "開始", "why": "幫家豪打倒 3 個農夫。風不能直接吹人，要吹場上的東西"}
+	if _won():
+		if not _star_done and not _mill_gone:
+			return _mill_move("star_mill", "星星在風車頂上，吹掉葉片就會掉下來", true)
+		if _bolt_done and world.tree_in_reach(world.dead_tree_pos()):
+			var c: Vector3 = world.dead_tree_pos()
+			return {"id": "bridge", "item": "wind", "p": c, "at": c + Vector3.UP * 3.5, "r": 2.4, "what": "枯樹", "must": true, "alone": true,
+				"hit": func() -> bool: return _held_id() == "wind" and world.tree_in_reach(_aim_p()),
+				"calm": true, "why": "吹倒它當橋，家豪就能過河去下一關", "ok": "橋搭好了！"}
+		return {}
+	if time < 0.6 or _foe_points(1).is_empty():
+		return {}
+	var k := _best_sand()
+	var rock := not _rock_rolling and _rock_can_hit()
+	var tries: Array = []
+	if k >= 0:
+		tries.append(["sand", func(): return _sand_move("sand", k, "沙子飛進農夫的眼睛，他就看不見家豪", "農夫看不見了！").merged({"need": 2})])
+	if not _mill_blown:
+		tries.append(["mill", func(): return _mill_move("mill", "葉片會飛出去，砸倒最近的農夫", false)])
+	if rock:
+		tries.append(["rock", func(): return {"id": "rock", "item": "wind", "p": Vector3(_rock_pos.x, 0.0, _rock_pos.y), "at": _rock_spot(), "r": ROCK_R + 0.4,
+			"what": "滾石", "hit": func() -> bool: return _held_id() == "wind" and Vector2(_aim_p().x, _aim_p().z).distance_to(_rock_pos) <= ROCK_GUST and _sand_at(_aim_p()) < 0,
+			"why": "它會滾過整個盆地，撞倒路上的農夫", "ok": "滾過去了！", "see": 2.4, "also": _foe_points(2)}])
+	for t in tries:
+		if not _knows(t[0]):
+			return t[1].call()
+	tries.reverse()          # 都會了：先提打得最痛的
+	return tries[0][1].call() if not tries.is_empty() else {}
+
+func _mill_move(id: String, why: String, calm: bool) -> Dictionary:
+	var c: Vector3 = world.windmill_pos()
+	return {"id": id, "item": "wind", "p": c, "at": c + Vector3.UP * 5.0, "r": 3.4, "what": "風車", "must": calm, "calm": calm,
+		"hit": func() -> bool: return _held_id() == "wind" and flat_dist(_aim_p(), world.windmill_pos()) <= MILL_GUST and _sand_at(_aim_p()) < 0,
+		"why": why, "ok": "葉片飛出去了！", "see": 2.8, "also": _foe_points(1)}
+
+## 滾石的路上（盆地正中間那一條）現在有沒有人
+func _rock_can_hit() -> bool:
+	var to := 2.0 * BASIN_C - _rock_pos
+	return enemies.any(func(f):
+		var q := Vector2(f.pos.x, f.pos.z)
+		return f.alive() and Geometry2D.get_closest_point_to_segment(q, _rock_pos, to).distance_to(q) < ROCK_HIT + 0.8)
+
 func _prepare_hint() -> String:
 	return "準備中：開打後點一下沙地、滾石或風車就能起風　按 Enter 開始"
 
@@ -152,6 +208,7 @@ func _save_state() -> void:
 func on_wind(p: Vector3) -> void:
 	if world.tree_in_reach(p):
 		world.wind_gust(p)
+		guide_did("bridge")
 		return
 	if not _rock_rolling and Vector2(p.x, p.z).distance_to(_rock_pos) <= ROCK_GUST:
 		var d := (BASIN_C - _rock_pos).normalized()
@@ -163,7 +220,10 @@ func on_wind(p: Vector3) -> void:
 		_rock_dir = Vector3(d.x, 0.0, d.y)
 		play_sfx("stone")
 		log_event("滾石被風吹動了")
+		guide_did("rock")
 	elif not _mill_gone and flat_dist(p, world.windmill_pos()) <= MILL_GUST:
+		if not _mill_blown:
+			guide_did("star_mill" if _won() else "mill")
 		_mill_blown = true
 
 func _level_step(dt: float) -> void:

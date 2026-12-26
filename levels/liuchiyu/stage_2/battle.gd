@@ -179,6 +179,80 @@ func nearest_enemy(from: Vector3) -> Fighter:
 func _tutorial_texts() -> Array:
 	return ["用雷劈開枯樹，再選風，點一下樹幹，把樹吹倒壓人。石階前的守門員要用崖壁上那棵樹砸。"]
 
+## 帶路（格式見 island_guide.gd）：農夫踩到水就劈水；不然先用雷劈開枯樹、再用風吹倒。
+## 農夫都倒了之後，先帶去搭橋拿星星（這時候沒有人會打家豪），最後劈崖壁那棵樹砸守門員
+const SPLIT_WAIT := 2.5
+var _split_at := -1.0            # 從什麼時候開始等（戰局時間）
+
+func _guide_count() -> int:
+	return 5
+
+func guide_move() -> Dictionary:
+	if phase == Phase.PREPARE:
+		return {"id": "start", "key": "Enter", "say": "開始", "why": "打倒 3 個農夫，再處理石階前的 2 個守門員"}
+	if _won() or time < 0.6:
+		return {}
+	var fs: Array = enemies.filter(func(f): return f.alive() and f.kind != "gate")
+	if fs.is_empty():
+		return _guide_guards()
+	for pool in world.zone_pools(2):
+		if _in_this_pool(bird, pool) or not fs.any(func(f): return _in_this_pool(f, pool)):
+			continue
+		var c: Vector3 = pool.center
+		return {"id": "pool", "need": 2, "item": "thunder", "p": c, "at": c + Vector3.UP * 0.2, "r": float(pool.r), "what": "水灘",
+			"hit": func() -> bool: return _held_id() == "thunder" and not _aim_on_gate() and flat_dist(_aim_p(), c) <= float(pool.r) * 1.3 + 0.8,
+			"why": "農夫踩到水了！水會導電", "ok": "電倒了！", "see": 1.8, "also": _foe_points(1)}
+	var dry := {}
+	var near := TREE_H - 2.0
+	for i in _trees.size():
+		var t: Dictionary = _trees[i]
+		if t.fall >= 0.0 or i == BRIDGE_TREE:
+			continue
+		for f in fs:
+			var d := flat_dist(f.pos, t.pos)
+			if d < 1.5 or d > TREE_H - 2.0:
+				continue
+			# 樹會倒向最近的人：家豪剛好也在那一條上就先等一下
+			if t.struck and _nearest_foe(t.pos) == f and not _under(bird.pos, t.pos, (Vector3(f.pos.x - t.pos.x, 0.0, f.pos.z - t.pos.z)).normalized()):
+				return _tree_move("blow", t, "wind", "樹會倒向最近的農夫，把他壓扁", "倒下去了！", 1.8)
+			if not t.struck and d < near:
+				near = d
+				dry = t
+	if _trees.any(func(t): return t.struck and t.fall < 0.0 and not t.get("bridge", false)) and _knows("bolt") and not _knows("blow"):
+		# 剛劈開一棵：等農夫走到打得到的地方，不要馬上又叫他劈下一棵；等太久（農夫貼著樹、家豪站在中間）就換一棵
+		if _split_at > time:
+			_split_at = -1.0           # 重來過了
+		if _split_at < 0.0:
+			_split_at = time
+		if time - _split_at < SPLIT_WAIT or dry.is_empty():
+			return {}
+	return _tree_move("bolt", dry, "thunder", "先用雷劈開枯樹，等一下風才吹得倒", "劈開了！", 0.9) if not dry.is_empty() else {}
+
+func _in_this_pool(f: Fighter, pool: Dictionary) -> bool:
+	return f.air < 0.5 and flat_dist(f.pos, pool.center) <= float(pool.r) * 1.3 and world.in_pool(2, f.pos.x, f.pos.z)
+
+func _tree_move(id: String, t: Dictionary, tool: String, why: String, ok: String, see: float, calm := false) -> Dictionary:
+	var c: Vector3 = t.pos
+	var reach := BOLT_REACH if tool == "thunder" else WIND_REACH
+	return {"id": id, "item": tool, "p": c, "at": c + Vector3.UP * 2.6, "r": 1.7, "what": "這棵枯樹" if tool == "thunder" else "劈開的樹", "calm": calm, "must": calm,
+		"hit": func() -> bool: return _held_id() == tool and not (tool == "thunder" and _aim_on_gate()) and flat_dist(_aim_p(), c) <= reach,
+		"need": 2, "why": why, "ok": ok, "see": see, "also": [_isle_center() + Vector3.UP] if calm else _foe_points(1)}
+
+func _guide_guards() -> Dictionary:
+	var b: Dictionary = _trees[BRIDGE_TREE]
+	if not _star_done and not guide.skipped.has(2) and b.fall < 0.0:
+		if not b.struck:
+			return _tree_move("star_bolt", b, "thunder", "農夫都倒了！星星在外海的礁石上，把這棵樹變成橋", "劈開了！", 0.9, true)
+		return _tree_move("star_blow", b, "wind", "它會倒向礁石，打贏之後家豪就能去拿星星", "橋搭好了！", 1.8, true)
+	if _gate.is_empty() or _gate.fall >= 0.0 or (b.fall >= 0.0 and not b.done):
+		return {}
+	var top: Vector3 = world.gate_rock_top() + world.gate_tree_fallen_basis(0.0) * Vector3.UP * 8.0
+	return {"id": "gate", "item": "thunder", "p": world.gate_tree_mid(), "at": top, "r": 2.6, "what": "崖壁上的樹", "calm": true, "must": true, "alone": true,
+		"hit": func() -> bool: return _held_id() == "thunder" and _aim_on_gate(),
+		"why": "守門員打不動，用這棵樹砸倒他們", "ok": "砸下去了！", "see": 2.0,
+		"also": [world.gate_rock_top(), world.gate_rock_top() + world.gate_tree_fallen_basis(0.0) * Vector3.UP * (world.GATE_TREE_H - 1.0)] \
+			+ enemies.filter(func(f): return f.alive() and f.kind == "gate").map(func(f): return f.pos + Vector3.UP * 1.2)}
+
 func _prepare_hint() -> String:
 	return "準備中：開打後 雷劈開枯樹 → 選風點一下樹幹；敵人踩進水灘就用雷劈　按 Enter 開始"
 
@@ -330,12 +404,14 @@ func on_thunder(p: Vector3) -> void:
 		fx_root.add_child(smoke)
 		best.smoke = smoke
 		log_event("枯樹被雷劈開了")
+		guide_did("star_bolt" if best == _trees[BRIDGE_TREE] and guide and String(guide.now.get("id", "")) == "star_bolt" else "bolt")
 		pop_word("劈啪！", best.pos as Vector3, TREE_H * 0.6)
 	# 劈在崖壁上那棵枯樹：整棵倒下來
 	if not _gate.is_empty() and _gate.fall < 0.0 and _hit_gate_tree(p):
 		_gate.fall = 0.0
 		(_gate.mat as ShaderMaterial).set_shader_parameter("burnt", 1.0)
 		log_event("崖壁上的枯樹被雷劈下來")
+		guide_did("gate")
 		pop_word("劈啪！", world.gate_tree_mid(), 3.0)
 
 	# 劈在水灘上：站在水裡的人都被電倒
@@ -363,6 +439,7 @@ func on_thunder(p: Vector3) -> void:
 			log_event("雷劈在水灘上，水裡沒有人")
 		else:
 			feat_event("pool")        # 第二顆星：雷劈水灘電倒農夫
+			guide_did("pool")
 
 ## 家豪現在會直接走進水灘（水只到腳踝）：他站在水裡的時候雷劈那一灘，他也會被電到。
 ## 以前會沿著岸邊繞過去（island_battle.gd 的 _keep_bird_dry()），這一小關不用了；函式留著，呼叫的地方不用改
@@ -395,6 +472,7 @@ func on_wind(p: Vector3) -> void:
 		(sm as CPUParticles3D).emitting = false
 	play_sfx("wood")
 	log_event("枯樹被風吹倒了")
+	guide_did("star_blow" if t.bridge else "blow")
 
 func _level_step(dt: float) -> void:
 	super(dt)
