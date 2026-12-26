@@ -5,7 +5,7 @@ extends SceneTree
 ## 檢查：
 ##   - 打贏第一小關的那一刻：「過關」那顆星馬上亮、畫面上方跳出「過關！」
 ##   - 道具介紹是畫面下方的字幕：開打之後照樣自己一行一行換完，不用按鍵、戰局照常在跑
-##   - 第三小關豪王登場：登場後鏡頭固定、四句台詞自己換完，不用按 Enter
+##   - 第三小關豪王登場：登場後鏡頭不會被搬走、四句台詞自己換完，不用按 Enter
 ##   - 準心指著人變成紅色 ✕；家豪在畫面外面的時候畫面邊上有箭頭
 ##   - 輸了的提示不會講到「飼料」（這個大關沒有飼料）
 ## 全部通過印出 LIUCHIYU UI: ALL PASS，結束代碼是 0。
@@ -61,7 +61,7 @@ func _check_web_entry(n: int) -> void:
 	menu._last_win = DisplayServer.window_get_size() * 2
 	for i in 10:
 		await process_frame
-	_check("第%d關換場時解鎖或縮放不會誤暫停" % n, not menu.is_open and not bt.player.looking)
+	_check("第%d關換場時解鎖或縮放不會誤暫停" % n, not menu.is_open and bt.player.looking)
 	if menu.is_open:
 		menu.close()
 	_key(KEY_P, true)
@@ -96,11 +96,27 @@ func _mouse(at: Vector2, down: bool) -> void:
 	ev.pressed = down
 	root.push_input(ev, true)
 
+## 俯看時：游標移過去點一下
 func _click_world(p: Vector3) -> void:
-	var at: Vector2 = bt.camera.unproject_position(p)
+	var at: Vector2 = bt._eye().unproject_position(p)
 	_move(at)
 	_mouse(at, true)
 	_mouse(at, false)
+
+## 平常的視角：轉過去、準心對準、按左鍵（測試沒有視窗、滑鼠鎖不住，直接叫共用程式會叫的那一個）
+func _aim_click(p: Vector3) -> void:
+	var o: Vector3 = bt.camera.global_position
+	bt._aim_camera(o, p)
+	bt._on_primary_click()
+
+## 按 Tab 切到俯看全場／切回來，等鏡頭飛完
+func _over(on: bool) -> void:
+	if bt.view.overview == on:
+		return
+	_tab(true)
+	_tab(false)
+	for i in 60:
+		bt.view._process(DT)
 
 func _move(at: Vector2) -> void:
 	var ev := InputEventMouseMotion.new()
@@ -147,18 +163,12 @@ func _stage1() -> void:
 		var card = bt._gift_card
 		_check("風的圖示出現在旋轉中的道具卡", card.visible and card.icon.texture == bt.items[0].icon and card.rotation > 0 and card.rotation < TAU)
 		var stamp: float = bt._gift.t
-		_tab(true)
-		_tab(false)
-		_tick(10)
-		_check("自由查看暫時收起介紹，不消耗動畫時間", not card.visible and bt._gift.t == stamp)
-		_tab(true)
-		_tab(false)
 		bt.world.night = true
 		bt._tick_gift(0.5)
 		_check("看右鍵提示時暫停道具介紹", not card.visible and bt._gift.t == stamp)
 		bt.world.night = false
 		_tick()
-		_check("返回後繼續播放卡片", card.visible and bt._gift.t > stamp)
+		_check("放開後繼續播放卡片", card.visible and bt._gift.t > stamp)
 	if bt._gift_row:
 		var mid: float = bt._gift_row.position.y + bt._gift_row.size.y * 0.5
 		_check("道具介紹不蓋住畫面中間", mid > vs.y * 0.7, "（字幕中心在畫面高度的 %.0f%%）" % (mid / vs.y * 100.0))
@@ -184,65 +194,73 @@ func _stage1() -> void:
 		if bt._gift_playing() and int(bt._gift.i) < 0:
 			break
 	_check("開打之後夜晚的介紹不會在打架中跳出來", not (bt._gift_playing() and int(bt._gift.i) < 0) and not bt._night_shown, "（看了 %.1f 秒）" % t)
-	# 經過視窗輸入流程，測 C、Tab 切換、單擊和重來後的鏡頭。
+	# 視角跟其他大關同一套：一進場在家豪背後自由飛，C 跟著他／看全場，Tab 俯看、用游標點
 	bt.reset()
 	bt.start()
-	var pose: Transform3D = bt.camera.global_transform
-	_tab(true)
-	_tab(false)
-	_check("輕按 Tab 進入自由查看", bt._exploring and bt.player.is_physics_processing() and bt.player.looking)
-	bt.player.global_position += Vector3(2, 1, -3)
-	_mouse(vs * 0.5, true)
-	_mouse(vs * 0.5, false)
-	_check("查看時不會誤吹", bt.casts.is_empty())
-	_tab(true)
-	_tab(false)
-	_check("再按 Tab 回到同一個俯視位置", not bt._exploring and not bt.player.looking and bt.camera.global_transform.is_equal_approx(pose))
-	_tab(true)
-	bt._tab_down_ms = Time.get_ticks_msec() - 500
-	_tab(false)
-	_check("長按 Tab 放開即返回", not bt._exploring and not bt.player.is_physics_processing())
+	_check("平常是自由飛行、滑鼠轉視角", bt.player.is_physics_processing() and bt.player.looking and not bt.view.overview and bt._aim_screen() == vs * 0.5)
+	_check("一進場看得到家豪", bt.hero_view.on_screen(bt.bird.pos))
+	bt.player.global_position.y = bt.world.sea_level - 9.0
+	bt._keep_above_sea()
+	_check("不會飛進海裡", bt.camera.global_position.y > bt.world.sea_level)
+	var pose: Transform3D = bt._behind_bird()
+	bt._aim_camera(pose.origin, pose.origin - pose.basis.z)
+	_check("準心在家豪前面，不是指在他身上", bt._aimed_person() != bt.bird and bt.aim_point != null)
+	bt._aim_camera(pose.origin, pose.origin + Vector3(0, 5, 1))
+	bt._on_primary_click()
+	_check("準心指著天空不會施放", bt.casts.is_empty())
+	bt.player.global_position += Vector3(0, 6, 0)
+	_aim_click(bt.world.windmill_pos() + Vector3.UP * 4.0)
+	_tick(80)
+	_check("準心對準風車按一下，葉片自動飛出", bt._mill_gone and bt.casts.size() == 1)
+	bt.reset()
+	bt.start()
+	pose = bt.camera.global_transform
+	_check("重來不搬玩家的鏡頭", bt.player.is_physics_processing())
+	_over(true)
+	_check("按 Tab 俯看全場，游標放出來", bt.view.overview and bt._eye() == bt.view._cam and bt._eye().current and not bt.player.is_physics_processing())
+	_check("俯看用斜俯視的構圖", bt._eye().global_transform.is_equal_approx(bt._overview_pose()))
 	var rock: Vector3 = bt._aim_targets()[0].pos + Vector3.UP
-	var from: Vector2 = bt.camera.unproject_position(rock)
+	var from: Vector2 = bt._eye().unproject_position(rock)
+	_move(from)
 	_mouse(from, true)
 	_tick()
-	_check("點下就啟動滾石", bt._rock_rolling and bt.casts.size() == 1)
-	_move(bt.camera.unproject_position(bt.world.windmill_pos()))
+	_check("俯看時點下就啟動滾石", bt._rock_rolling and bt.casts.size() == 1)
+	_move(bt._eye().unproject_position(bt.world.windmill_pos()))
 	_tick(24)
 	_check("按著移到別的機關不會再施放", bt.casts.size() == 1 and not bt._mill_blown)
 	_mouse(from, false)
-	_check("施放時鏡頭不移動", bt.camera.global_transform.is_equal_approx(pose))
-	_click_world(bt.world.windmill_pos() + Vector3.UP * 4.0)
-	_tick(80)
-	_check("單擊風車後放手，葉片仍會自動飛出", bt._mill_gone)
+	_over(false)
+	_check("再按 Tab 回到家豪旁邊", not bt.view.overview and bt.camera.current and bt.player.is_physics_processing() and bt.hero_view.on_screen(bt.bird.pos))
 	for follow in [true, false]:
 		_key(KEY_C, true)
 		_key(KEY_C, false)
 		for j in 100:
-			bt._hero_view._process(DT)
-		_check("C 切換跟拍家豪" if follow else "C 返回全場", bt._hero_view.following == follow and not bt._hero_view.busy and bt.camera.global_transform.is_equal_approx(pose) != follow)
+			bt.hero_view._process(DT)
+		_check("C 跟著家豪" if follow else "再按 C 看全場", bt.hero_view.following == follow and not bt.hero_view.busy and bt.hero_view.on_screen(bt.bird.pos))
 		if follow:
 			_check("跟拍時家豪不會擋住準心", bt._aimed_person() != bt.bird and bt._aim_screen() == vs * 0.5)
-			_tab(true)
-			_tab(false)
-			_tab(true)
-			_tab(false)
-			for j in 100:
-				bt._hero_view._process(DT)
-			_check("從跟拍進入 Tab 查看後回到家豪身後", bt._hero_view.following and not bt._exploring and not bt._hero_view.busy)
-	bt.reset()
-	_check("重來恢復全場", not bt.player.is_physics_processing() and bt.camera.global_transform.is_equal_approx(pose))
+	# 俯看到一半拿星星的小過場來借鏡頭：先回到玩家的鏡頭才看得到，播完回到原本的位置
+	_over(true)
+	bt._star_done = false
+	bt._collect_star(true)
+	var was: Transform3D = bt._cut_back
+	_check("俯看時過場播得出來", bt._cut_t > 0.0 and not bt.view.overview and bt.camera.current)
+	bt._tick_star_view(0.1)
+	bt._tick_star_view(99.0)
+	_check("過場播完還給玩家", bt._cut_t == 0.0 and bt.player.global_transform.is_equal_approx(was) and bt.player.is_physics_processing())
 	# 準心：開打後指著農夫 → 紅色 ✕；指著空地 → 一般的圈
 	bt.reset()
 	bt.start()
 	var f = bt.enemies[0]
-	bt._pointer = bt.camera.unproject_position(f.pos + Vector3.UP)
+	_over(true)
+	bt._pointer = bt._eye().unproject_position(f.pos + Vector3.UP)
 	_tick()
 	_check("三位農夫頭上都有紅箭頭", bt._aim_mark.enemy_heads.size() == 3)
 	_check("準心指著農夫變成紅色 ✕", bt._aim_mark != null and bt._aim_mark.blocked)
 	bt._pointer = vs * 0.1
 	_tick()
 	_check("準心指著沒有人的地方不是 ✕", bt._aim_mark != null and not bt._aim_mark.blocked)
+	_over(false)
 	# 家豪在畫面外：鏡頭背對他
 	var b: Vector3 = bt.bird.pos
 	bt._aim_camera(b + Vector3(0.0, 3.0, 4.0), b + Vector3(0.0, 1.0, 14.0))
@@ -305,6 +323,7 @@ func _stage1() -> void:
 	_check("第一小關第二顆星是用神蹟做到的事", String(bt._stage_goals()[1][0]) == "用沙子讓農夫看不見" and not bt._stage_goals()[1][1])
 	# 沙子：一陣沙吹到三個人，台詞只說一次；「看不見！」也只跳一個（同一個字不重複）
 	bt.reset()
+	_over(true)               # 三個人都在畫面裡
 	bt.start()
 	_tick()
 	var said := 0
@@ -330,7 +349,7 @@ func _stage1() -> void:
 		_check("戰鬥提示保持小尺寸，兩個同時出現也不重疊", blind.c.visible and sneak.c.visible and first.size.y <= 45 and second.size.y <= 45 and not first.intersects(second))
 		var clear := true
 		for unit in bt.all_fighters():
-			var torso: Vector2 = bt.camera.unproject_position(unit.pos + Vector3.UP)
+			var torso: Vector2 = bt._eye().unproject_position(unit.pos + Vector3.UP)
 			if first.has_point(torso) or second.has_point(torso):
 				clear = false
 		_check("看不見和偷襲兩個提示都避開人物", clear)
@@ -400,6 +419,7 @@ func _stage2_gift() -> void:
 	_clear_meta()
 	Engine.set_meta("liuchiyu_new_item", "thunder")
 	await _load(2)
+	_over(true)
 	_tick(10)
 	_check("第二關的農夫和兩位守門員都有紅箭頭", bt._aim_mark.enemy_heads.size() == 5)
 	_check("第二小關介紹新的神蹟「雷」", bt._gift_playing() and bt._gift_name != null and bt._gift_name.text == "新的神蹟：雷")
@@ -418,10 +438,10 @@ func _stage2_gift() -> void:
 	# 前景枯樹不能搶走後排樹幹及水灘的落雷。
 	for i in bt._trees.size():
 		var trunk: Vector3 = bt._trees[i].pos + Vector3.UP * 3.0
-		_move(bt.camera.unproject_position(trunk))
+		_move(bt._eye().unproject_position(trunk))
 		_check("點中第 %d 棵樹幹" % (i + 1), bt.flat_dist(bt._aim_p(), trunk) < 0.1)
 	for pool in bt.world.zone_pools(2):
-		_move(bt.camera.unproject_position(pool.center))
+		_move(bt._eye().unproject_position(pool.center))
 		_check("點中水灘 %s" % pool.center, bt.flat_dist(bt._aim_p(), pool.center) < 0.1)
 	var wind_slot: Vector2 = bt._hotbar.global_position + Vector2(128, 44)
 	_mouse(wind_slot, true)
@@ -439,6 +459,7 @@ func _stage2_gift() -> void:
 func _stage3() -> void:
 	_clear_meta()
 	await _load(3)
+	_over(true)
 	bt.start()
 	var top: Vector3 = bt.world.volcano_top()
 	bt.select_skill(bt.skill_index("thunder"))
@@ -448,7 +469,7 @@ func _stage3() -> void:
 	_click_world(top)
 	_check("雷、風各點一次火山口，岩漿球自動飛向敵人", not bt._bombs.is_empty() and bt._bombs[0].has("target"))
 	bt.reset()
-	var pose: Transform3D = bt.camera.global_transform
+	var pose: Transform3D = bt._eye().global_transform
 	bt.start()
 	for e in bt.enemies:
 		if e.kind != "knight":
@@ -478,7 +499,7 @@ func _stage3() -> void:
 		last = knight.pos
 		if bt._boss_line >= bt.BOSS_LINES.size() and not bt._boss_talking():
 			break
-	_check("豪王登場後保持俯視", pose.is_equal_approx(bt.camera.global_transform))
+	_check("豪王登場不搬鏡頭", pose.is_equal_approx(bt._eye().global_transform))
 	_check("豪王登場緩衝時間結束", cut_end >= 0.0 and cut_end <= bt.BOSS_CUT_TIME + 0.2, "（%.1f 秒）" % cut_end)
 	_check("四句台詞不用按 Enter 自己說完", bt._boss_line >= bt.BOSS_LINES.size() and not bt._boss_talking(), "（%.1f 秒）" % (t - landed_t))
 	_check("台詞還在說的時候戰局照常在跑（豪王會走過來）", moved > 1.0, "（走了 %.1f 公尺）" % moved)
@@ -557,6 +578,6 @@ func _stage1_todo() -> void:
 	_tick(int(20.0 / DT))
 	bt._tick_next_slip()
 	_check("打贏 20 秒後還看得到「吹倒枯樹」的紙條和箭頭", bt._next_slip != null and bt._next_slip.visible and bt._tree_mark.visible)
-	_click_world(bt.world.dead_tree_pos() + Vector3.UP * 2.0)
+	_aim_click(bt.world.dead_tree_pos() + Vector3.UP * 2.0)
 	bt._tick_next_slip()
 	_check("樹倒了就收掉", bt._next_slip != null and not bt._next_slip.visible and not bt._tree_mark.visible)

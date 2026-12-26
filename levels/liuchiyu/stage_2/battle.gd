@@ -574,7 +574,7 @@ const GATE_AIM_R := 1.7        # 視線離樹幹多近算指到（公尺）
 func _aim_on_gate() -> bool:
 	if _gate.is_empty() or _gate.fall >= 0.0 or camera == null:
 		return false
-	var o := camera.global_position
+	var o := _eye().global_position
 	var d := _aim_ray()
 	var root: Vector3 = world.gate_rock_top()
 	var axis: Vector3 = world.gate_tree_fallen_basis(0.0) * Vector3.UP

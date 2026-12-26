@@ -185,7 +185,7 @@ func _knight() -> Fighter:
 func _boss_talking() -> bool:
 	return _boss_line_t >= 0.0
 
-## 豪王登場時保留台詞與緩衝時間，不移動玩家的俯視鏡頭。
+## 豪王登場時保留台詞與緩衝時間，不移動玩家的鏡頭。
 func _start_boss_cut() -> void:
 	var knight := _knight()
 	if knight:
@@ -1181,7 +1181,7 @@ func _level_visuals() -> void:
 	var over_card := false
 	for b in _bombs:
 		var p: Vector3 = b.pos
-		if card and card.get_global_rect().grow(35.0).has_point(camera.unproject_position(p)):
+		if card and card.get_global_rect().grow(35.0).has_point(_eye().unproject_position(p)):
 			over_card = true
 		if is_instance_valid(b.node):
 			(b.node as Node3D).global_position = p

@@ -59,6 +59,8 @@ var _star_i := 0
 var _star_fx := -1.0             # 星星飛起來的動畫播了幾秒（< 0 = 沒在播）
 var _cut_t := 0.0                # 過場還剩幾秒（> 0 的時候鏡頭被借走）
 const CUT_OFF := Vector3(3.4, 1.6, 4.2)        # 拿星星的小特寫：鏡頭在家豪的哪裡
+var _cut_back := Transform3D.IDENTITY    # 借走鏡頭之前玩家在哪、頭抬多高（拍完還回去）
+var _cut_head := 0.0
 var _cut_turn := Vector2.ZERO    # 為了不被擋住轉了多少（見 _clear_turn）
 var _star_rows: VBoxContainer       # 左上角「星星」紙卡裡的三列
 var _star_layer: CanvasLayer        # 那張紙卡所在的一層（輸了的晚餐畫面要收起來）
@@ -113,6 +115,9 @@ func _collect_star(cut: bool) -> void:
 	_star_fx = 0.0
 	log_event("家豪拿到星星（%d / %d）" % [world.star_count(), world.STAR_TOTAL])
 	if cut and player and _cut_t <= 0.0:
+		_leave_overview()
+		_cut_back = player.global_transform
+		_cut_head = (player.get_node("Head") as Node3D).rotation.x
 		_cut_t = STAR_CUT
 		# 斜前方被樹、石頭擋住的話換一個角度（見 _clear_turn）
 		var at := bird.pos + Vector3(0.0, bird.air + 1.8, 0.0)
@@ -352,8 +357,7 @@ func _tick_star_view(dt: float) -> void:
 		# 小過場的計時放在這裡（每一畫面都會跑）：時間到一定把鏡頭還給玩家，不會因為戰局那邊沒繼續叫就卡住
 		_cut_t -= dt
 		if _cut_t <= 0.0:
-			_cut_t = 0.0
-			_overview()
+			_end_star_cut()
 	if _cut_t > 0.0 and player:
 		# 鏡頭借走：擺在家豪斜前方，看著他和頭上的星星（被擋住的話轉到看得到的角度）
 		var at := bird.pos + Vector3(0.0, bird.air + 1.8, 0.0)
@@ -480,22 +484,17 @@ class NightGuide extends Control:
 var _night_guide: NightGuide
 
 func _mark_night(p: Vector3, label: String, thunder := false) -> void:
-	if not camera.is_position_behind(p):
-		_night_guide.markers.append([camera.unproject_position(p), label, NightGuide.BOLT if thunder else NightGuide.WIND])
+	if not _eye().is_position_behind(p):
+		_night_guide.markers.append([_eye().unproject_position(p), label, NightGuide.BOLT if thunder else NightGuide.WIND])
 
 func _night_targets() -> String:
 	return ""
 
 func _update_night_guide(held: bool) -> void:
-	_night_guide.visible = (held or _exploring) and not _camera_borrowed()
+	_night_guide.visible = held and not _camera_borrowed()
 	if not _night_guide.visible:
 		return
 	_night_guide.markers.clear()
-	if _exploring:
-		_night_guide.caption = "自由查看　WASD 移動　滑鼠轉向　空白上升　Shift 下降"
-		_night_guide.bottom = 113.0 if _note_t > 0.0 else 72.0
-		_night_guide.queue_redraw()
-		return
 	if _held_id() == "wind":
 		for patch in _sand:
 			if patch.cd <= 0.0:
@@ -682,51 +681,121 @@ func _aim_camera(from: Vector3, at: Vector3) -> void:
 	if head:
 		head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 
+## 家豪背後斜上方，準心落在他前面的地上（一進場、從 Tab 俯看切回來都站在這裡）；被樹、石頭擋住就轉一點
+func _behind_bird() -> Transform3D:
+	var fwd := Vector3(sin(bird.yaw), 0.0, cos(bird.yaw))
+	var at := bird.pos + Vector3(0.0, bird.air, 0.0)
+	var turn := _clear_turn(at + Vector3.UP, -fwd, START_BACK, START_UP)
+	var back := (-fwd).rotated(Vector3.UP, turn.x)
+	var eye := at + back * START_BACK + Vector3(0.0, START_UP + turn.y, 0.0)
+	eye.y = maxf(eye.y, world.height_at(eye.x, eye.z) + 1.2)        # 不要鑽進地裡
+	return Transform3D(Basis.looking_at(at - back * START_AHEAD + Vector3(0.0, 0.8, 0.0) - eye), eye)
+
+func _end_star_cut() -> void:
+	_cut_t = 0.0
+	player.global_transform = _cut_back
+	(player.get_node("Head") as Node3D).rotation.x = _cut_head
+	player.velocity = Vector3.ZERO
+
+const START_BACK := 7.8
+const START_UP := 6.0
+const START_AHEAD := 7.5
+var _start_cam := false          # 一進場那一下擺過了沒（按 R 重來不搬玩家）
+
 ## 比一般俯視更靠近角色。北岸保留兩側機關，高原多留火山噴發的空間。
 const FIGURE_SCALE := 1.32
 const OVERVIEW_PITCH := 51.0
-## 使用森林關的 C 鍵跟拍和環繞鏡頭。全場模式保留游標，Tab 才開放飛行。
+## 視角跟其他大關同一套：滑鼠轉、WASD 飛，按 C 跟著家豪／看全場（hero_view.gd），
+## 按 Tab 俯看全場、游標放出來直接點機關（view_toggle.gd；俯看的構圖是下面的 _overview_pose）
 const HeroView := preload("res://levels/forest/hero_view.gd")
-class IslandView extends HeroView:
-	func _wants_fly() -> bool:
-		return false
+var hero_view: Node
 
-	func _freeze_player(frozen: bool) -> void:
-		player.set_physics_process(false)
-		player.set_process_unhandled_input(not frozen and following)
-		player.call("_set_looking", following)
+## 共用的 Tab 俯看，只換構圖
+class IslandOverview extends "res://scripts/battle/view_toggle.gd":
+	var overhead: Callable
+	func overview_pose() -> Transform3D:
+		return overhead.call()
+	var beside: Callable
+	func hero_pose() -> Transform3D:
+		return beside.call()
 
-	func stop_follow() -> void:
-		following = false
-		busy = false
-		_live = false
-		_name.visible = false
-		player_cam.make_current()
-		_freeze_player(false)
+func _build_view_toggle() -> void:
+	view = IslandOverview.new()
+	view.name = "ViewToggle"
+	view.setup(player, camera, func() -> Vector3: return bird.pos if bird else player.global_position, _view_area)
+	view.overhead = _overview_pose
+	view.beside = _behind_bird
+	view.on_click = _click
+	view.blocked = _view_blocked
+	add_child(view)
+	view.changed.connect(func(_on: bool) -> void:
+		_pointer = get_viewport().get_mouse_position()
+		crosshair.visible = true)        # 俯看時圈圈跟著游標走，敵人的紅箭頭也畫在這一層
+	hero_view = HeroView.new()
+	hero_view.name = "HeroView"
+	hero_view.setup(player, camera, func() -> Vector3: return bird.node.global_position if bird else player.global_position, _view_area)
+	hero_view.pose = _crowd_pose
+	hero_view.facing = func() -> float: return bird.yaw
+	hero_view.running = func() -> bool: return phase != Phase.PREPARE
+	hero_view.floor_y = func(x: float, z: float) -> float: return world.height_at(x, z)
+	hero_view.foes = func() -> Array:
+		var out := []
+		for f in enemies:
+			if f.alive() and not f.data.get("hidden", false):
+				out.append(f.node.global_position)
+		return out
+	hero_view.blocked = func() -> bool: return _view_blocked() or view.busy or view.overview
+	hero_view.yield_to = func() -> bool: return view.busy or view.overview
+	hero_view.borrowed = _camera_borrowed
+	hero_view.hush = func() -> bool: return _won() or _gift_playing()
+	hero_view.clear_dist = _camera_clearance
+	# 角色放大過、場地也比較大：離遠一點，準心從家豪頭頂上面過去
+	hero_view.back = 7.8
+	hero_view.up = 1.8
+	hero_view.lift = 0.85
+	hero_view.tilt = -0.49
+	if _corner_keys and _corner_keys.get_child_count() > 0:
+		if _tab_hint:                 # 角落只提一個視角按鍵；Tab 俯看寫在 H 的說明裡
+			_tab_hint.queue_free()
+			_tab_hint = null
+		_corner_keys.get_child(0).add_child(hero_view.key_hint(17))
+	add_child(hero_view)
 
-var _hero_view: IslandView
+func _view_blocked() -> bool:
+	return _camera_borrowed() or _leaving or defeat_shown or (phase == Phase.ENDED and not _won())
 
-func _setup_hero_view() -> void:
-	_hero_view = IslandView.new()
-	_hero_view.setup(player, camera, func() -> Vector3: return bird.node.global_position, _view_area)
-	_hero_view.pose = _overview_pose
-	_hero_view.facing = func() -> float: return bird.yaw
-	_hero_view.running = func() -> bool: return phase == Phase.RUNNING
-	_hero_view.floor_y = func(x: float, z: float) -> float: return world.height_at(x, z)
-	_hero_view.blocked = func() -> bool: return _exploring or _leaving or phase == Phase.ENDED or _camera_borrowed()
-	_hero_view.borrowed = _camera_borrowed
-	_hero_view.clear_dist = _camera_clearance
-	_hero_view.quiet = true
-	_hero_view.back = 7.8
-	_hero_view.up = 1.8
-	_hero_view.lift = 0.85
-	_hero_view.tilt = -0.49
-	add_child(_hero_view)
-	phase_changed.connect(func(state: String):
-		if state == "ended" and (_hero_view.following or _hero_view.busy):
-			_hero_view.stop_follow()
-			_overview()
-	)
+## 現在畫面用的是哪一台鏡頭：俯看全場有自己的一台，其他時候是玩家的
+func _eye() -> Camera3D:
+	return view._cam if view and (view.overview or view.busy) else camera
+
+## 過場要借鏡頭了，玩家還在俯看：直接收掉
+func _leave_overview() -> void:
+	if view == null or not (view.overview or view.busy):
+		return
+	view.overview = false
+	view.busy = false
+	camera.make_current()
+	view._freeze_player(false)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	view.changed.emit(false)
+
+## 按 C「看全場」飛到哪：從斜上方看家豪和附近的農夫；挑樹、山坡擋到最少人的那一邊
+func _crowd_pose() -> Transform3D:
+	var base: float = bird.yaw + PI if phase == Phase.PREPARE else player.global_rotation.y
+	var best: Transform3D
+	var least := INF
+	for a: float in [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3, PI]:
+		var p: Transform3D = hero_view.crowd_pose(base + a, 26.0, 12.0, 26.0)
+		var bad := absf(a) * 0.4
+		if world.view_blocked(p.origin, bird.pos + Vector3(0.0, bird.air + 1.0, 0.0)):
+			bad += 4.0
+		for f in hero_view.foes.call():
+			if world.view_blocked(p.origin, f + Vector3(0.0, 1.2, 0.0)):
+				bad += 0.8
+		if bad < least:
+			least = bad
+			best = p
+	return best
 
 func _camera_clearance(at: Vector3, eye: Vector3) -> float:
 	var reach := at.distance_to(eye)
@@ -741,10 +810,6 @@ func _camera_clearance(at: Vector3, eye: Vector3) -> float:
 			lo = mid
 	return lo
 
-func _overview() -> void:
-	var pose := _overview_pose()
-	_aim_camera(pose.origin, pose.origin - pose.basis.z)
-
 func _overview_pose() -> Transform3D:
 	var n := _stage_no() - 1
 	var center: Vector3 = [Vector3(0, 1, 1.5), Vector3(2, 1, 2), Vector3(-6, 16, 3)][n]
@@ -756,66 +821,11 @@ func _overview_pose() -> Transform3D:
 	return Transform3D(Basis.looking_at(center - eye), eye)
 
 func _resize_overview() -> void:
-	if not _exploring and not _camera_borrowed() and not defeat_shown and not _hero_view.following and not _hero_view.busy:
-		_overview()
+	if view and view.overview:
+		view._cam.global_transform = _overview_pose()
 
-## Tab 輕按切換，按住暫看。查看時只移動鏡頭，返回原視角才操作神蹟。
-const TAB_HOLD_MS := 350
-var _exploring := false
-var _return_to_hero := false
-var _tab_down_ms := -1
-var _view_hint: Label
-var _fly_limit: Vector2
-
-func _set_exploring(on: bool) -> void:
-	if _exploring == on:
-		return
-	if on:
-		_return_to_hero = _hero_view.following
-		if _hero_view.following or _hero_view.busy:
-			_hero_view.stop_follow()
-	_exploring = on
-	_tab_down_ms = -1
-	player.set_physics_process(on)
-	player.set_process_unhandled_input(on)
-	player.call("_set_looking", on)
-	player.velocity = Vector3.ZERO
-	if on:
-		# 窄視窗時俯視相機可能在原本可飛範圍後方，讓切換時畫面留在原地。
-		_fly_limit = player.bounds_max
-		player.bounds_max = Vector2(_fly_limit.x, maxf(_fly_limit.y, player.global_position.z))
-		_pointer = get_viewport().get_visible_rect().get_center()
-	else:
-		player.bounds_max = _fly_limit
-		player.get_node("Head").position.y = 1.65
-		_pointer = get_viewport().get_mouse_position()
-		if _return_to_hero and phase != Phase.ENDED and not _camera_borrowed() and not _leaving:
-			_hero_view.follow()
-		elif not _camera_borrowed():
-			_overview()
-		_return_to_hero = false
-	if _view_hint:
-		_view_hint.text = "返回原視角" if on else "自由查看"
-
-func _view_key(event: InputEventKey) -> void:
-	if event.echo:
-		return
-	if event.pressed:
-		if _exploring:
-			_set_exploring(false)
-		elif phase != Phase.ENDED and not _camera_borrowed() and not _leaving:
-			_set_exploring(true)
-			_tab_down_ms = Time.get_ticks_msec()
-	elif _tab_down_ms >= 0:
-		if Time.get_ticks_msec() - _tab_down_ms >= TAB_HOLD_MS:
-			_set_exploring(false)
-		_tab_down_ms = -1
-
-func _tick_exploring() -> void:
-	if phase == Phase.ENDED or _camera_borrowed() or _leaving:
-		_set_exploring(false)
-		return
-	# 俯視時可能還在海面上方，下降不能讓相機沉到水下。
+## 旁觀的玩家不能飛進海裡：鏡頭最低只能貼在海面上面一點
+func _keep_above_sea() -> void:
 	var low: float = world.sea_level - 0.8
 	if player.global_position.y < low:
 		player.global_position.y = low
@@ -834,10 +844,11 @@ func _step_follow(dt: float) -> void:
 	if not _walking_out():
 		if _follow_pos != null:
 			_follow_pos = null
-			_overview()
+			player.set_physics_process(true)        # 還給玩家自己飛
 		return
 	# 跟拍的時候玩家自己的移動先停掉（不然兩邊搶著改位置，畫面會抖）
 	if _follow_pos == null:
+		_leave_overview()
 		_follow_pos = player.global_position + Vector3(0.0, 1.65, 0.0)
 		_follow_look = look
 		_follow_yaw = atan2(look.x - _follow_pos.x, look.z - _follow_pos.z)        # 從鏡頭現在的方向接著跟，不會一下子跳到家豪背後
@@ -924,7 +935,7 @@ func pop_word(text: String, who: Variant, dy := 2.7) -> void:
 		return
 	var f: Fighter = who if who is Fighter else null
 	var at: Vector3 = f.pos + Vector3.UP * (f.air + dy) if f else who + Vector3.UP * dy
-	var c: Control = ComicPop.spawn(self, camera, at, text)
+	var c: Control = ComicPop.spawn(self, _eye(), at, text)
 	if not c:
 		return
 	# 不播放原本放大再彈回的動畫，第一幀就用小框。
@@ -950,10 +961,10 @@ func _place_pops() -> void:
 		if f.data.get("hidden", false) or not f.node.visible:
 			continue
 		var feet: Vector3 = f.pos + Vector3.UP * f.air
-		if camera.is_position_behind(feet):
+		if _eye().is_position_behind(feet):
 			continue
 		var head: Vector3 = feet + Vector3.UP * f.bar_y * FIGURE_SCALE
-		var body := Rect2(camera.unproject_position(feet), Vector2.ZERO).expand(camera.unproject_position(head))
+		var body := Rect2(_eye().unproject_position(feet), Vector2.ZERO).expand(_eye().unproject_position(head))
 		occupied.append(body.grow_individual(24, 14, 24, 16))
 	var area := get_viewport().get_visible_rect().grow_individual(-12, -12, -12, -115)
 	for e in _pops:
@@ -961,9 +972,9 @@ func _place_pops() -> void:
 		var f: Fighter = e.who
 		var point: Vector3 = f.pos + Vector3.UP * (f.air + f.bar_y * FIGURE_SCALE) if f else e.at
 		c.visible = false
-		if camera.is_position_behind(point):
+		if _eye().is_position_behind(point):
 			continue
-		var anchor := camera.unproject_position(point)
+		var anchor := _eye().unproject_position(point)
 		var box := c.size * POP_SCALE
 		var above := Vector2(0, -box.y * 0.5 - 20)
 		var side := Vector2(box.x * 0.5 + 32, 0)
@@ -1189,7 +1200,7 @@ func _tick_hide_near(dt: float) -> void:
 	_hide_t = HIDE_EVERY
 	var ids: Array = []
 	if phase == Phase.RUNNING and bird and bird.alive() and camera and not _camera_borrowed() and not defeat_shown:
-		ids = world.near_blockers(camera.global_position, bird.pos + Vector3(0.0, bird.air + 0.6, 0.0), HIDE_NEAR)
+		ids = world.near_blockers(_eye().global_position, bird.pos + Vector3(0.0, bird.air + 0.6, 0.0), HIDE_NEAR)
 	world.hide_occluders(ids)
 
 # ---------------------------------------------------------------- 對話框不要壓在家豪身上
@@ -1217,8 +1228,8 @@ func _tick_dialog_place(dt: float) -> void:
 	var head: Vector3 = bird.pos + Vector3(0.0, bird.air + 1.3, 0.0)
 	var want := _dlg_top
 	var sp := Vector2(-1.0, -1.0)
-	if bird.alive() and not camera.is_position_behind(head):
-		sp = camera.unproject_position(head)
+	if bird.alive() and not _eye().is_position_behind(head):
+		sp = _eye().unproject_position(head)
 	var on_screen := sp.x >= 0.0 and sp.y >= 0.0 and sp.x <= vs.x and sp.y <= vs.y
 	if not on_screen or absf(sp.x - vs.x * 0.5) > DialogBox.W * 0.5 + 80.0:
 		want = false
@@ -1329,13 +1340,13 @@ var _pointer := Vector2.ZERO
 var _gust_time := 0.0
 
 func _aim_screen() -> Vector2:
-	return get_viewport().get_visible_rect().get_center() if _hero_view and _hero_view.following else _pointer
+	return _pointer if view and view.overview else get_viewport().get_visible_rect().get_center()
 
 func _aim_ray() -> Vector3:
-	return camera.project_ray_normal(_aim_screen())
+	return _eye().project_ray_normal(_aim_screen())
 
 func _update_aim() -> void:
-	aim_point = world.ray_ground(camera.global_position, _aim_ray(), 200.0)
+	aim_point = world.ray_ground(_eye().global_position, _aim_ray(), 200.0)
 
 ## 風只在點擊當下觸發一次，沙地向四周揚沙，各關的機關自行決定動作。
 func gust(p: Vector3) -> void:
@@ -1411,14 +1422,14 @@ func _aimed_person() -> Fighter:
 	if camera == null:
 		return null
 	_update_aim()
-	var o := camera.global_position
+	var o := _eye().global_position
 	var d := _aim_ray()
 	var ground_t: float = (aim_point - o).length() if aim_point != null else INF
 	var best: Fighter = null
 	var best_t := INF
 	# 跟拍時視線會擦過家豪的頭頂，讓準心對準他前方的場景。
 	for f in all_fighters():
-		if f == bird and _hero_view.following:
+		if f == bird and hero_view.following:
 			continue
 		if not f.alive() or f.data.get("hidden", false):
 			continue
@@ -1450,7 +1461,7 @@ func _held_id() -> String:
 ## 俯視時前景樹梢容易蓋住後排。比較射線到各根樹幹的最短距離，
 ## 同樣接近時優先選根部靠近游標的那一棵。紅叉、變白與實際施放共用此判定。
 func _target_under_pointer() -> Variant:
-	var o := camera.global_position
+	var o := _eye().global_position
 	var d := _aim_ray()
 	var end := o + d * (o.distance_to(aim_point) + 3.0 if aim_point != null else 200.0)
 	var best: Variant = null
@@ -1859,10 +1870,10 @@ var _aim_mark: AimMark
 
 ## 視線有沒有從某個人（敵人或家豪）身邊經過（不管地面擋不擋；跟 _aimed_person() 一樣的量法，只是不用沿著地形找落點）
 func _ray_near_person() -> bool:
-	var o := camera.global_position
+	var o := _eye().global_position
 	var d := _aim_ray()
 	for f in all_fighters():
-		if f == bird and _hero_view.following:
+		if f == bird and hero_view.following:
 			continue
 		if not f.alive() or f.data.get("hidden", false):
 			continue
@@ -1899,17 +1910,17 @@ func _tick_aim_mark() -> void:
 	var on := false
 	var at := Vector2.ZERO
 	var dir := Vector2.RIGHT
-	if bird and bird.alive() and not _hero_view.following and not _camera_borrowed() and not defeat_shown:
+	if bird and bird.alive() and not hero_view.following and not _camera_borrowed() and not defeat_shown:
 		var vs := get_viewport().get_visible_rect().size
 		var p: Vector3 = bird.pos + Vector3(0.0, bird.air + 0.6, 0.0)
-		var behind := camera.is_position_behind(p)
-		var sp := camera.unproject_position(p)
-		at = camera.unproject_position(p + Vector3.UP * 1.8)
+		var behind := _eye().is_position_behind(p)
+		var sp := _eye().unproject_position(p)
+		at = _eye().unproject_position(p + Vector3.UP * 1.8)
 		if behind or sp.x < 0.0 or sp.y < 0.0 or sp.x > vs.x or sp.y > vs.y:
 			on = true
 			var d := sp - vs * 0.5
 			if behind:
-				var local: Vector3 = camera.global_transform.affine_inverse() * p
+				var local: Vector3 = _eye().global_transform.affine_inverse() * p
 				d = Vector2(local.x, -local.y)
 				if d.length() < 0.001:
 					d = Vector2(0.0, 1.0)
@@ -1921,7 +1932,7 @@ func _tick_aim_mark() -> void:
 			if absf(dir.y) > 0.0001:
 				t = minf(t, half.y / absf(dir.y))
 			at = vs * 0.5 + dir * t
-	_aim_mark.visible = not _exploring and not _hero_view.busy and not _camera_borrowed() and not defeat_shown
+	_aim_mark.visible = not hero_view.busy and not view.busy and not _camera_borrowed() and not defeat_shown
 	var pos := _aim_screen()
 	_aim_mark.point_at(pos)
 	# 用各種敵人的頭頂高度，讓紅箭頭跟著移動及跳躍，畫面外不另外指路。
@@ -1933,56 +1944,39 @@ func _tick_aim_mark() -> void:
 		# 守門員戴著高帽，箭頭再抬高一些。
 		var hat := 0.7 if f.kind == "gate" else 0.0
 		var head: Vector3 = f.pos + Vector3.UP * (f.air + f.bar_y * FIGURE_SCALE + hat)
-		if camera.is_position_behind(head):
+		if _eye().is_position_behind(head):
 			continue
-		var point := camera.unproject_position(head)
+		var point := _eye().unproject_position(head)
 		if screen.has_point(point):
 			heads.append(point)
 	_aim_mark.mark_enemies(heads)
 	_aim_mark.set_state(blocked, lit and not blocked, on, at, dir)
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and (event.physical_keycode == KEY_TAB or event.keycode == KEY_TAB):
-		_view_key(event)
-		get_viewport().set_input_as_handled()
-		return
-	if (_exploring or _hero_view.following) and event is InputEventMouse:
-		return
-	if event is InputEventMouse:
+	if event is InputEventMouse and view and view.overview:
 		_pointer = event.position
 
-func _notification(what: int) -> void:
-	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_DISABLED, NOTIFICATION_PAUSED]:
-		_set_exploring(false)
-	elif what in [NOTIFICATION_ENABLED, NOTIFICATION_UNPAUSED, NOTIFICATION_APPLICATION_FOCUS_IN] and is_inside_tree():
-		_pointer = get_viewport().get_mouse_position()
+## 游標鎖住時的左鍵由共用程式送來這裡；俯看時的由 view_toggle.gd 送來 _click()
+func _on_primary_click() -> bool:
+	_click()
+	return true
 
-func _unhandled_input(event: InputEvent) -> void:
-	if _exploring and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed:
-			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-				player.call("_set_looking", true)
-			else:
-				toast("按 Tab 返回原視角，再使用神蹟", 1.5)
-		get_viewport().set_input_as_handled()
+## 按下左鍵：施放手上的神蹟；俯看時游標在技能欄上就是換神蹟
+func _click() -> void:
+	if _leaving or _camera_borrowed() or defeat_shown or hero_view.busy or view.busy:
 		return
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if _leaving or _camera_borrowed() or defeat_shown or _hero_view.busy:
-			return
-		_pointer = _aim_screen() if _hero_view.following else event.position
+	if view.overview:
 		if _night_slot and _night_slot.is_visible_in_tree() and _night_slot.get_global_rect().has_point(_pointer):
 			toast("按住右鍵看機關提示", 1.4)
-		elif _hotbar.is_visible_in_tree() and _hotbar.get_global_rect().has_point(_pointer):
-			var slot := floori((_pointer.x - _hotbar.global_position.x - 2.0) / Hotbar.S)
-			select_skill(slot)
-		elif _won():
-			if _has_cast_point() and not _direct_blocked():
-				_post_win_click(_aim_p())
-		else:
-			try_cast()
-		get_viewport().set_input_as_handled()
-		return
-	super(event)
+			return
+		if _hotbar.is_visible_in_tree() and _hotbar.get_global_rect().has_point(_pointer):
+			select_skill(floori((_pointer.x - _hotbar.global_position.x - 2.0) / Hotbar.S))
+			return
+	if _won():
+		if _has_cast_point() and not _direct_blocked():
+			_post_win_click(_aim_p())
+	else:
+		try_cast()
 
 # ---------------------------------------------------------------- 切換道具時，技能欄上面出現一行小字
 
@@ -2058,13 +2052,8 @@ func _level_setup() -> void:
 	# 只調整模型和游標辨識範圍，不改移動、攻擊距離或傷害。
 	for f in all_fighters():
 		f.node.scale *= FIGURE_SCALE
-	use_view_toggle = false
-	_setup_hero_view()
+	start_beside_hero = false        # 自己擺（見 _level_reset 的 _behind_bird）
 	player.move_speed *= 1.9
-	player.set_physics_process(false)
-	player.set_process_unhandled_input(false)
-	player.call("_set_looking", false)
-	_pointer = get_viewport().get_mouse_position()
 	get_viewport().size_changed.connect(_resize_overview)
 	show_tutorial = false
 	auto_next = false        # 過關後家豪沿著島上的路走到下一小關（自己的流程），不用共用的自動出發
@@ -2166,7 +2155,7 @@ func _tick_item_hint(dt: float) -> void:
 	if _hint_t > 0.0:
 		_hint_t -= dt
 	# 位置跟「現在還無法使用」那種提示一樣：畫面最下面中間的一行（那種提示出現的時候這一行先讓位）
-	_hint_label.visible = not _exploring and not world.night and _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_wait <= 0.0
+	_hint_label.visible = not world.night and _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_wait <= 0.0
 	if _hint_label.visible:
 		var vs := get_viewport().get_visible_rect().size
 		_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2189,7 +2178,7 @@ func _aim_p() -> Vector3:
 	if aim_point != null:
 		return aim_point
 	var d := _aim_ray()
-	return camera.global_position + d * (camera.global_position.y / maxf(-d.y, 0.001))
+	return _eye().global_position + d * (_eye().global_position.y / maxf(-d.y, 0.001))
 
 ## 跟拍時可以抬頭，避免點到天空時在遠處施放。
 func _has_cast_point() -> bool:
@@ -2198,6 +2187,7 @@ func _has_cast_point() -> bool:
 
 func try_cast() -> bool:
 	if not _has_cast_point():
+		toast("準心要指到地面", 1.2)
 		return false
 	if _direct_blocked():
 		toast(DIRECT_MSG, 1.4)        # 雷不能直接劈人、風不能直接吹人
@@ -2231,7 +2221,7 @@ func _go_next() -> void:
 
 ## 暫停選單和說明卡只列這一關實際可用的操作。
 func help_list() -> Array:
-	return _key_rows() + [["WASD", "查看時移動"], ["滑鼠", "轉動視角"], ["空白", "上升"], ["Shift", "下降"], ["H", "說明"], ["R", "重來"], ["M", "地圖"], [PauseMenu.pause_key(), "選單"]]
+	return _key_rows() + [["WASD", "移動"], ["滑鼠", "轉動視角"], ["空白", "上升"], ["Shift", "下降"], ["H", "說明"], ["R", "重來"], ["M", "地圖"], [PauseMenu.pause_key(), "選單"]]
 
 func _key_rows() -> Array:
 	var rows: Array = [["左鍵", "點一下沙地或機關"]]
@@ -2241,8 +2231,8 @@ func _key_rows() -> Array:
 	if _night_shown:
 		rows.append(["右鍵", "按住看提示"])
 	rows.append(["Enter", "開打"])
-	rows.append(["C", "全場／跟著家豪"])
-	rows.append(["Tab", "自由查看"])
+	rows.append(["C", "跟著家豪／看全場"])
+	rows.append(["Tab", "俯看全場"])
 	return rows
 
 # ---------------------------------------------------------------- 提示字（「要開打後才能用」「神不能直接干預凡人」…）
@@ -2491,9 +2481,9 @@ func _animate_gift(t: float) -> void:
 	_gift_card.scale = Vector2.ONE * lerpf(1.45 * pop + 0.16 * sin(pop * PI), 1.0, fly)
 	_gift_card.position = (center - _gift_card.pivot_offset).lerp(home, fly) - Vector2(0, 54.0 * sin(fly * PI))
 
-## 自由查看或按住右鍵時，暫停介紹，返回原視角後接著播放。
+## 按住右鍵時，暫停介紹，放開後接著播放。
 func _tick_gift(dt: float) -> void:
-	if _exploring or world.night or defeat_shown or _leaving:
+	if world.night or defeat_shown or _leaving:
 		if _gift_row:
 			_gift_row.visible = false
 			_gift_card.visible = false
@@ -2533,11 +2523,11 @@ func _tick_gift(dt: float) -> void:
 const SHOW_AIM_RING := false
 
 ## 換場時網頁可能延後送來上一關的解鎖事件，或仍在調整內嵌視窗的大小。
-## 僅在剛進場且仍是全場準備畫面時同步初始狀態，P、Esc 和選單按鈕始終可用。
+## 僅在剛進場且還在準備時同步初始狀態，P、Esc 和選單按鈕始終可用。
 var _web_entry_frames := 6 if PauseMenu.web_ui() else 0
 
 func _sync_entry_pause() -> void:
-	if phase != Phase.PREPARE or _exploring or _hero_view.following or pause_menu.is_open:
+	if phase != Phase.PREPARE or pause_menu.is_open:
 		_web_entry_frames = 0
 		return
 	_web_entry_frames -= 1
@@ -2548,11 +2538,7 @@ func _sync_entry_pause() -> void:
 func _process(dt: float) -> void:
 	if _web_entry_frames > 0:
 		_sync_entry_pause()
-	# 網頁版的滑鼠鎖定有時到進場後才生效，俯視時仍要讓游標自由移動。
-	if _exploring:
-		_tick_exploring()
-	elif not _hero_view.following and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		player.call("_set_looking", false)
+	_keep_above_sea()
 	super(dt)
 	if not SHOW_AIM_RING and _preview:
 		_preview.visible = false        # 共用程式每一畫面會把它打開，這裡再關掉
@@ -2576,7 +2562,7 @@ func _process(dt: float) -> void:
 	_tick_aim_mark()
 	if hands:
 		# 鏡頭被借走（拿星星的小過場、跟著家豪走去下一關）的時候把手收起來
-		hands.show_hands(not _exploring and not _camera_borrowed())
+		hands.show_hands(not _camera_borrowed())
 
 func _level_step_ended(dt: float) -> void:
 	super(dt)
@@ -2600,20 +2586,17 @@ func _level_step_ended(dt: float) -> void:
 
 func _level_reset() -> void:
 	super()
-	_return_to_hero = false
-	_set_exploring(false)
-	_hero_view.stop_follow()
-	if _view_hint == null and _corner_keys:
-		_corner_keys.get_child(0).add_child(_hero_view.key_hint(14))
-		var hint := UIStyle.key_hint("Tab", "自由查看", 14)
-		UIStyle.outline_hint_labels(hint)
-		_corner_keys.get_child(0).add_child(hint)
-		_view_hint = hint.get_child(-1)
 	ComicPop.clear(self)
 	_pops.clear()
 	_stun_t = 0.0
 	_gust_time = 0.0
-	_follow_pos = null
+	if _follow_pos != null:
+		_follow_pos = null
+		player.set_physics_process(true)
+	if not _start_cam:
+		_start_cam = true
+		var from := _behind_bird()
+		_aim_camera(from.origin, from.origin - from.basis.z)
 	_win_seen = false
 	_win_t = -1.0
 	_sand_said_t = -100.0
@@ -2627,8 +2610,8 @@ func _level_reset() -> void:
 	_opened = false
 	_exit_i = 0
 	_crossed = false
-	_cut_t = 0.0
-	_overview()
+	if _cut_t > 0.0:
+		_end_star_cut()
 	_star_stage = 0
 	_star_fx = -1.0
 	# 這一小關的星星：重試不會把已經拿到的星星收回去，只是把還沒拿到的放回原位
