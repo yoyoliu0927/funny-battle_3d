@@ -91,7 +91,7 @@ offset_left = 20.0
 offset_top = 16.0
 offset_right = 1100.0
 offset_bottom = 44.0
-text = "WASD 飄移｜空白 上升｜Shift 下降｜滑鼠 轉視角｜數字鍵／滾輪 選道具｜左鍵 施放｜Enter 開始｜R 重試｜M 地圖｜Esc 放開游標"
+text = "WASD 飄移｜空白 上升｜Shift 下降｜滑鼠 轉視角｜數字鍵／滾輪 選道具｜左鍵 施放｜Enter 開始｜R 重來｜M 地圖｜Esc 放開游標"
 label_settings = SubResource("hint_label")
 
 [node name="Crosshair" type="Control" parent="HUD"]

@@ -522,8 +522,10 @@ func make_button() -> Control:
 	return b
 
 class _PauseButton extends Control:
-	const SIZE := Vector2(76, 92)
+	const SIZE := Vector2(96, 100)   # 寬一點：下面的「鍵帽＋暫停」字放大後不會擠出去
 	const R := 26.0
+	const KEY_PT := 17.0             # 鍵帽字級（評審：原本 13／15 縮到 720p 只剩 10px 左右，看不清楚）
+	const LABEL_PT := 20
 	var menu                       # 暫停選單（這個檔案）
 	var key := "Esc"
 	var _hover := false
@@ -555,15 +557,15 @@ class _PauseButton extends Control:
 			draw_style_box(_bar_box(), r)
 		# 下面：鍵帽＋「暫停」
 		var f := UIStyle.font()
-		var ks := UIStyle.keycap_size(key, 13.0)
+		var ks := UIStyle.keycap_size(key, KEY_PT)
 		var label := "暫停"
-		var lw := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		var lw := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_PT).x
 		var x := ctr.x - (ks.x + 4.0 + lw) * 0.5
-		var y := ctr.y + R + 8.0
-		UIStyle.draw_keycap(self, Vector2(x, y), key, 13.0)
-		var base := Vector2(x + ks.x + 4.0, y + ks.y * 0.5 + 5.0)
-		draw_string_outline(f, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(1, 1, 1, 0.9))
-		draw_string(f, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UIStyle.INK)
+		var y := ctr.y + R + 7.0
+		UIStyle.draw_keycap(self, Vector2(x, y), key, KEY_PT)
+		var base := Vector2(x + ks.x + 4.0, y + ks.y * 0.5 + LABEL_PT * 0.36)
+		draw_string_outline(f, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_PT, 6, Color(1, 1, 1, 0.92))
+		draw_string(f, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_PT, UIStyle.INK)
 
 	func _bar_box() -> StyleBoxFlat:
 		var s := StyleBoxFlat.new()

@@ -11,6 +11,8 @@ const SCARE_RADIUS := 3.0      # 沒下雨時嚇到多近的人
 const CLOUD_SHADER := preload("res://levels/liuchiyu/shaders/oil_cloud.gdshader")
 const CLOUD_HEIGHT := 13.0     # 烏雲在準心上面多高
 const CLOUD_TIME := 1.1        # 烏雲停多久才散掉
+const FLASH_ENERGY := 4.0      # 落雷那一下的閃光多亮
+const FLASH_RANGE := 12.0      # 照多遠（公尺）
 
 var hint := ""                 # 切到這個道具時，技能欄上面那一行小字
 var no_direct := true          # 準心直接指著人的時候不能用（神不能直接干預凡人；見 island_battle.gd）
@@ -124,16 +126,19 @@ func _bolt(bt, p: Vector3) -> void:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.albedo_color = Color(4.0, 4.0, 5.0)        # 很亮，會發光
+	m.albedo_color = Color(2.2, 2.2, 2.7)        # 很亮、會發光（原本 4.0：光暈太大，把三分之一個畫面刷白，家豪都看不到；評審）
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	holder.add_child(mi)
+	# 閃一下的光：只照亮落雷點附近一小圈（原本 14 的亮度、34 公尺，整片地刷白）。
+	# 家豪就在旁邊的時候再暗一點，不要把他整隻照成白的
 	var light := OmniLight3D.new()
 	light.light_color = Color(0.8, 0.9, 1.0)
-	light.light_energy = 14.0
-	light.omni_range = 34.0
+	var near := clampf(bt.flat_dist(bt.bird.pos, p) / FLASH_RANGE, 0.35, 1.0) if bt.get("bird") != null else 1.0
+	light.light_energy = FLASH_ENERGY * near
+	light.omni_range = FLASH_RANGE
 	light.position = p + Vector3(0.0, 4.0, 0.0)
 	holder.add_child(light)
 	bt.get_tree().create_timer(0.28).timeout.connect(func() -> void:

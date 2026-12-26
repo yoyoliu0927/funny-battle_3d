@@ -80,6 +80,7 @@ const HEART_HP := 2.0          # 一顆愛心 = 幾點血（家豪 6 點血 = 3 
 const Progress := preload("res://scripts/progress.gd")          # 共用存檔：哪些小關過了
 const FortProgress := preload("res://levels/fort/fort_progress.gd")   # 要塞自己的存檔：教學看過了沒
 const PauseMenu := preload("res://scripts/ui/pause_menu.gd")    # 共用的暫停選單（Esc）
+const ResultCards := preload("res://scripts/ui/result_card.gd")   # 全遊戲同一種過關卡、失敗卡（照冰雪島的樣子）
 const ALL_SKILLS := [
 	# prep = 準備階段（預先佈置）能放幾次；live = 開打後（現場）能放幾次；-1 代表不限次數
 	# 兩個次數各算各的，準備階段沒用完的不會留到現場
@@ -222,7 +223,9 @@ var _crew_label: Label
 var _tower_pips = null         # TowerPips：右上角敵人欄最後面的敵方炮塔小圖示（打掉的變灰打叉）
 var _bird_bar: PaperBar
 var _hearts: HeartBar          # 統一介面：家豪的血改用愛心顯示
-var _start_btn: Control        # 右下角「開始 → Enter」
+var _start_btn: Control        # 右下角「開始 ▶ Enter」
+var _pause_btn: Control        # 右上角的圓暫停按鈕（跟其他大關一樣；點了開暫停選單）
+var _me_card: Control          # 左下角家豪的頭像＋愛心那一張（過關時整張收起來；原本只收愛心，頭像留著）
 var _edge_arrow: EdgeArrow
 var _first_hint: PanelContainer
 var _phase_retry_key: Control
@@ -233,17 +236,22 @@ var _toast_t := 0.0
 var _hotbar: Hotbar
 var _dialog: DialogBox
 var _napoleon_tex: Texture2D
-# 新手教學：第一次進關卡時跳出教學彈窗（左邊播示範動畫、右邊說明），H 可以再叫出來
+# 新手教學：第一次進關卡時跳出教學彈窗（左邊播示範動畫、右邊說明）。
+# 按 H：第一頁是「這一關」速查卡（一句話講這一關＋這關用得到的 2～3 個鍵，見 _stage_page()），想看細節再往後翻
 const TUT_PAGES := [
-	# 按鍵表分成兩頁：基本的五個（第一次進關時用畫面下方的引導一步一步教，不跳這頁）；其他的需要時才提示。按 H 兩頁都看得到
+	# 按鍵表分成兩頁：基本的五個（第一次進關時用畫面下方的引導一步一步教，不跳這頁）；其他的需要時才提示。
+	# 這兩頁也是暫停選單（Esc）「操作說明」的內容（_build_pause_menu 用 TUT_PAGES[0]、[1]，順序不要動）
 	{"id": "controls", "title": "基本操作", "controls": [["MOUSE", "轉視角"], ["W／A／S／D", "飄移"], ["1／2／3", "選神蹟"], ["LMB", "施放"], ["Enter", "開打"]],
 		"body": "你是一個飄在空中的幽靈，只能從旁觀察、偷偷降下神蹟幫家豪。\n\n準備階段先把神蹟佈置好，再按 Enter 開打。"},
-	{"id": "controls_more", "title": "其他按鍵", "controls": [["Space", "上升"], ["Shift", "下降"], ["Tab", "俯看全場"], ["R", "重試"], ["M", "回地圖"], ["H", "再看一次說明"]],
+	{"id": "controls_more", "title": "其他按鍵", "controls": [["Space", "上升"], ["Shift", "下降"], ["Tab", "俯看全場"], ["R", "重來"], ["M", "地圖"], ["H", "再看一次說明"]],
 		"body": "這些不用一開始就記住。\n\n用得到的時候，畫面下方會提示一次；忘了就按 H。"},
-	{"id": "auto", "title": "家豪會自己行動", "icon": preload("res://assets/ui/jiahao_portrait.png"),
-		"body": "不用畫路線，家豪會自己往最近的目標衝過去。
+	# 純文字頁（不放頭像）：頭像只有一小塊，放進示範動畫的大框裡，整張卡看起來空空的
+	{"id": "auto", "title": "家豪會自己行動",
+		"body": "不用畫路線，家豪會自己往最近的目標衝過去，碰到敵人就打。
 
-其他的，玩玩看就知道了。"},
+地上有飼料，他會先跑去吃，吃完再繼續衝。你就是靠飼料帶他走。
+
+左下角的愛心是他的血，三顆都掉光就輸了。左上角寫著過關目標和拿星星的條件。"},
 	{"id": "feed", "title": "飼料", "clip": "feed", "keys": [["1", "選擇"], ["LMB", "對準地面撒下"]],
 		"body": "撒在地上，家豪會忍不住跑過去吃，吃一把回一點血。
 
@@ -257,20 +265,21 @@ const TUT_PAGES := [
 	# 下面是各小關才有的機制：這關有、而且玩家還沒看過，才會自動跳出（_tut_pages() 挑）
 	{"id": "vision", "title": "農夫的視線",
 		"body": "農夫腳下的紅色扇形是他看得到的範圍。家豪走進去就會被發現，附近的農夫聽到打鬥聲也會圍過來。\n\n城牆、炮塔、建築會擋住視線，躲在後面就看不到。從背後偷襲，農夫會嚇一跳。"},
-	{"id": "first_strike", "title": "先攻決勝負", "icon": preload("res://assets/ui/jiahao_portrait.png"),
-		"body": "家豪先啄到農夫，農夫一下就倒，家豪毫髮無傷；被農夫先踢到，家豪會掉一顆心（但還是打得贏他）。\n\n家豪的心比農夫少一顆，全部正面硬碰會輸。用香蕉皮、偷襲幫他搶先手。"},
+	# 準備階段第一次進有農夫的小關時跳（以前是開打後被踢中才跳、還會暫停整個遊戲，新手以為當機）
+	{"id": "first_strike", "title": "先攻決勝負",
+		"body": "家豪先啄到農夫，農夫一下就倒，家豪毫髮無傷；被農夫先踢到，家豪會掉一顆心（但還是打得贏他）。\n\n每被先踢一次就少一顆心，農夫一多，正面硬碰就撐不住。用香蕉皮、偷襲幫他搶先手。"},
 	{"id": "bomber", "title": "自爆農夫",
 		"body": "背著紅色火藥桶的農夫。走到家豪身邊就會點引信，炸到家豪掉一顆心，旁邊的農夫也會被炸倒。\n\n讓家豪搶先啄倒他，引信就熄了；用巨石或砲彈砸他，可以順便炸掉他身邊的同伴。讓他踩到香蕉皮，火藥桶會脫手，過一下就在原地爆炸。"},
 	{"id": "cannon", "title": "大砲", "keys": [["LMB", "發射"]],
 		"body": "砲口前撒飼料，家豪會鑽進去。\n準心指哪裡，就射到哪裡。"},
 	{"id": "turret", "title": "炮塔",
 		"body": "塔頂的砲手看到家豪會開砲；地上出現紅圈就是要炸下來了，讓家豪動起來就躲得掉。\n\n在梯子腳下撒飼料，家豪會爬上去把砲手踢下去，炮塔就換邊幫你打人類。巨石也撞得倒炮塔。"},
-	{"id": "commander", "title": "指揮官", "icon": preload("res://assets/ui/napoleon.png"),
+	{"id": "commander", "title": "指揮官",
 		"body": "指揮官站在高台上，有 3 點血。在梯子腳下撒飼料，家豪吃完會爬上去。
 
 他看到家豪就開槍、把家豪嚇飛：趁他看別處時偷襲、躲在木箱後面繞過去，或用大砲砸他（砸中會頭暈）。打掉兩點血，他會換一招。"},
-	# 指揮官發怒的那一刻才跳（炮塔升起的過場播完之後）
-	{"id": "commander_rage", "title": "指揮官發怒了", "icon": preload("res://assets/ui/napoleon.png"),
+	# 指揮官發怒的那一刻才講（炮塔升起的過場播完之後）：戰鬥中不跳這張卡，改成畫面下方的提示（RUN_HINTS）
+	{"id": "commander_rage", "title": "指揮官發怒了",
 		"body": "改成蓄力衝撞：地上出現紅線，就是他要衝過去的路線。東院的炮塔也升起來了。
 
 衝空了他會頭暈，這時候啄他才有用；讓他衝過香蕉皮也會摔一跤。"},
@@ -308,6 +317,7 @@ var _exit_cam_from := Vector3.ZERO
 var _defeat_layer: CanvasLayer
 var _defeat_label: Label
 var _defeat_detail: Label
+var _defeat_paper: Control        # 晚餐畫面底下的紙卡
 
 # ------------------------------------------------------------------ 角色資料
 
@@ -1018,6 +1028,7 @@ func reset() -> void:
 	_boss_by_cannon = false
 	_chest_used = false
 	_climb_via_cannon = false
+	_kicked = false
 	var was_prep := phase == Phase.PREPARE
 	phase = Phase.PREPARE
 	time = 0.0
@@ -1133,6 +1144,7 @@ func reset() -> void:
 	_summary_panel.visible = false
 	_hide_defeat()
 	_toast("", 0.0)
+	_hide_run_hint()
 	_update_phase_label()
 	_refresh_slots()
 	if not was_prep and _notice:
@@ -1161,6 +1173,7 @@ func start() -> void:
 func _end(result: String) -> void:
 	phase = Phase.ENDED
 	outcome = result
+	_hide_run_hint()   # 戰鬥中的提示收起來，別疊在過關卡／輸了的卡片上
 	_log("勝利" if result == "win" else "落敗")
 	if result == "win":
 		if not _auto_run():   # 自動驗收不動到玩家的存檔
@@ -1329,7 +1342,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_tree().change_scene_to_file("res://scenes/level_select.tscn")
 	elif event.is_action_pressed("tutorial"):
 		if _tut and not _tut.is_open():
-			_tut.set_pages(_tut_pages())   # H：這關用得到的每一頁都看得到（包括已經學會的）
+			_tut.set_pages(_help_pages())   # H：第一頁＝這一關（一句話＋2～3 個鍵），後面才是各機制的細節
 		_set_tut_step(0)
 	elif event.is_action_pressed("skill_1"):
 		select_skill(0)
@@ -1906,6 +1919,7 @@ func _process(dt: float) -> void:
 			_rest_rock(r)
 	_fade_near_camera(dt)
 	_tick_notice(dt)
+	_tick_run_hint(dt)
 	_tick_coach(dt)
 	_tick_cooldowns(dt)
 	if _cut_t >= 0.0:
@@ -2200,6 +2214,7 @@ func _tick_farmer(f: Fighter, dt: float) -> void:
 					var lethal := int(world.get("stage")) == 0
 					_hit_bird(bird.hp if lethal else FIRST_STRIKE_DMG, false, f.pos, f)
 					f.struck = true   # 先手只有一次：踢完就沒力氣了
+					_kicked = true
 				f.set_state("recover")
 		"fuse":
 			# 自爆農夫點了引信，抱著火藥桶衝過來
@@ -2637,7 +2652,7 @@ func _boss_fire(f: Fighter, hit: bool) -> void:
 	_log("%s開槍，家豪被槍聲嚇得飛走" % f.name)
 	_toast("砰！", 0.8)
 	if _dialog:
-		_dialog.say("THERE IS NOTHING I CAN DO", _napoleon_tex)
+		_dialog.say("我也無能為力啊……", _napoleon_tex)   # 拿破崙迷因「There is nothing I can do」
 	var away := bird.pos - f.pos
 	away.y = 0.0
 	away = away.normalized() if away.length() > 0.01 else Vector3.BACK
@@ -3607,30 +3622,32 @@ func _towers_required() -> bool:
 # ------------------------------------------------------------------ 星星（選關地圖和商店用）
 ## 每顆星是一個條件，過關就有第 1 顆；拿到幾個條件就是幾顆星（最多 3）。
 ## 選關地圖從這裡讀（chapter.gd 的 STARS_SCRIPT）：{小關場景路徑: {條件 id: true}}
-##   第 1 小關（學時機）：35 秒內＋神蹟 10 次以內；20 秒內＋5 次以內
-##     （模擬量過：抓準時機丟香蕉皮的最佳打法約 11 秒、2～3 次；一般玩家大概 15～25 秒）
+##   （下面的「第 N 小關」是內部編號 stage_N；選關地圖和進場畫面上是 N + 1，因為地圖上第 1 關是教學關 stage_0）
+##   第 1 小關（蹦！飛鴨飛鴨）：用大砲把家豪射上炮塔；家豪沒被農夫踢到
+##     以前是「35 秒內、神蹟 10 次以內」「20 秒內、5 次以內」：什麼都不放、正面硬打 12.6 秒就贏，反而三星（評審抓到）。
+##     現在兩顆都要靠神蹟做到一件事：什麼都不放只有 1 顆星（兩個農夫都會先踢中家豪）。
+##     模擬量過的三星解：砲口前撒飼料 → 開打後把家豪射上炮塔（炮塔換邊開砲）→ 兩個農夫走過來的路上各丟一片香蕉皮，約 11 秒、滿血
 ##   第 2 小關（三座炮塔）：家豪全程沒被砲彈打到；三座炮塔用三種不同方法拿下（大砲、巨石、爬梯子）
 ##   第 3 小關（指揮官）：用大砲把家豪直接射中指揮官；不開寶箱就過關
 static var best_stars := {}
-const STAR_TIME := [20.0, 35.0]
-const STAR_USES := [5, 10]
 var _tower_ways := {}              # 炮塔編號 → 怎麼拿下的（"cannon"／"rock"／"ladder"）
 var _shell_hit := false            # 家豪這場有沒有被砲彈打到
 var _boss_by_cannon := false       # 指揮官是不是被大砲射過去的家豪撞翻的
 var _chest_used := false
 var _climb_via_cannon := false     # 現在這次爬上塔頂是大砲射上去的（不是爬梯子）
+var _kicked := false               # 家豪這場有沒有被農夫先手踢中過（第 1 小關的星星）
 
 ## 這一小關的星星條件：[[id, 說明, 有沒有達成], ...]（不含「過關」那一顆）
 func _star_goals() -> Array:
-	var uses := casts.size()
 	match int(world.get("stage")):
 		0:
 			# 教學關被踢到就輸了，「沒被踢到」不算挑戰；改成整場都沒走進紅色扇形
 			return [["unseen", "守衛沒發現家豪", not _spotted],
 				["one_feed", "只用 1 把飼料", casts.size() <= 1]]
 		1:
-			return [["fast2", "%d 秒內、神蹟 %d 次以內" % [int(STAR_TIME[1]), STAR_USES[1]], time <= STAR_TIME[1] and uses <= STAR_USES[1]],
-				["fast3", "%d 秒內、神蹟 %d 次以內" % [int(STAR_TIME[0]), STAR_USES[0]], time <= STAR_TIME[0] and uses <= STAR_USES[0]]]
+			# 兩顆都要用神蹟做到：什麼都不放、正面硬打只能過關（1 顆星）
+			return [["cannon_tower", "用大砲把家豪射上炮塔", _tower_ways.values().has("cannon")],
+				["no_kick", "家豪沒被農夫踢到", not _kicked]]
 		2:
 			var ways := {}
 			for k in _tower_ways:
@@ -3650,11 +3667,16 @@ func _star_failed(id: String) -> bool:
 	match id:
 		"unseen": return _spotted
 		"one_feed": return uses > 1
-		"fast2": return time > STAR_TIME[1] or uses > STAR_USES[1]
-		"fast3": return time > STAR_TIME[0] or uses > STAR_USES[0]
+		"cannon_tower":
+			# 炮塔已經用別的方法拿下、或被撞倒了：這一場沒機會再用大砲射上去
+			return not _tower_ways.values().has("cannon") and not towers.any(func(t): return t.gun != null and t.state == "stand" and t.side == "enemy")
+		"no_kick": return _kicked
 		"no_shell": return _shell_hit
 		"no_chest": return _chest_used
 	return false
+
+## 做到的當下就算數的星星（其他的要過關時才判定）
+const DEED_STARS := ["cannon_tower", "wind_turret", "wind_rock", "three_ways", "cannon_boss"]
 
 # ---- 左上角的「目標」紙片（跟森林、冰雪大關一樣）：過關那顆＋兩個加分條件
 var _goal_rows: VBoxContainer
@@ -3680,7 +3702,10 @@ func _refresh_goal_panel() -> void:
 	var clear_text := _clear_text()
 	var rows: Array = [["clear", clear_text, won, false]]
 	for g in _star_goals():
-		rows.append([g[0], g[1], won and g[2], _star_failed(g[0])])
+		# 「用神蹟做到某件事」的星星做到的當下就亮（評審：喊了「佔領炮塔A！」左上的星卻要等到過關才亮）；
+		# 「沒被踢到」這種要撐到最後的，還是過關才算
+		var deed: bool = String(g[0]) in DEED_STARS
+		rows.append([g[0], g[1], (won or deed) and g[2], _star_failed(g[0])])
 	var sig := str(rows) + str(best.keys())
 	if sig == _goal_sig:
 		return
@@ -4327,7 +4352,8 @@ func _capture_tower(k: int) -> void:
 		b.yaw = atan2(away.x, away.z)   # 轉向砲手，一腳踢出去
 		_fx_timed.append({"node": g, "t": 0.0, "life": 1.6, "kind": "gunner", "vel": away * 4.0 + Vector3.UP * 5.0})
 	_log("家豪把砲手踢下去，佔領了炮塔%s！" % _tower_name(k))
-	_toast("佔領炮塔%s！" % _tower_name(k), 1.8)
+	# 只有一座炮塔的關卡不用寫「A」（評審第 5 輪看到「佔領炮塔A！」覺得奇怪）；有好幾座才標是哪一座
+	_toast("佔領炮塔！" if towers.size() <= 1 else "佔領炮塔%s！" % _tower_name(k), 1.8)
 
 ## 從塔頂跳回地面（梯子前方 2.5 公尺）
 func _jump_off_tower() -> void:
@@ -4924,6 +4950,11 @@ func _build_hud() -> void:
 	_tut.clip_dir = "res://levels/fort/assets/tutorial"
 	_tut.kicker_text = "新手教學"
 	add_child(_tut)
+	# 純文字頁（機制說明沒有示範動畫）：共用卡片的右欄固定 330 寬，下面翻頁那一排比它寬，右半邊會空一大塊。
+	# 讓右欄撐滿卡片的寬度，字排得開、卡片也比較矮。有示範動畫的頁面不受影響（左框＋右欄本來就比翻頁那一排寬）
+	var tut_body = _tut.get("_body")
+	if tut_body is Control and (tut_body as Control).get_parent() is VBoxContainer:
+		((tut_body as Control).get_parent() as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tut.set_pages(_tut_pages())
 	_tut.closed.connect(_on_tut_closed)
 	# 共用教學卡的按鈕用了字型裡沒有的符號（✕、▶、◀ 會變成方框）：建好之後換成字型有的 ×、→、←
@@ -5004,6 +5035,7 @@ func _build_hud() -> void:
 	me.offset_bottom = -30 - (hb.y - 56.0) * 0.5
 	me.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	layer.add_child(me)
+	_me_card = me
 	var mrow := HBoxContainer.new()
 	mrow.add_theme_constant_override("separation", 10)
 	mrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5057,7 +5089,7 @@ func _build_hud() -> void:
 	prow.add_child(_phase_label)
 	_phase_start_key = UIStyle.key_hint("Enter", "開打", 16)
 	prow.add_child(_phase_start_key)
-	_phase_retry_key = UIStyle.key_hint("R", "重試", 16)
+	_phase_retry_key = UIStyle.key_hint("R", "重來", 16)
 	prow.add_child(_phase_retry_key)
 	# 這張階段紙片不顯示了：「準備中 Enter 開打」跟右下角的開始鈕重複，戰鬥中的秒數沒有用，
 	# 結果交給結算／輸了的畫面。節點留著（其他地方還會改它的字），只是藏起來
@@ -5097,6 +5129,7 @@ func _build_hud() -> void:
 	_hint_row = fh
 
 	_build_notice(layer)
+	_build_run_hint(layer)
 
 	var ts := LabelSettings.new()
 	ts.font_size = 30
@@ -5139,38 +5172,11 @@ func _build_defeat() -> void:
 	_defeat_layer.layer = 6
 	_defeat_layer.visible = false
 	add_child(_defeat_layer)
-	var band := PanelContainer.new()
-	UIStyle.paper(band, 0.0)   # 跟其他畫面同一張筆記紙
-	band.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	band.offset_left = 160
-	band.offset_right = -160
-	band.offset_top = -190
-	band.offset_bottom = -30
-	_defeat_layer.add_child(band)
-	var box := VBoxContainer.new()
-	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 6)
-	band.add_child(box)
-	var big := UIStyle.ls(34, UIStyle.accent())
-	_defeat_label = Label.new()
-	_defeat_label.label_settings = big
-	_defeat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_defeat_label)
-	var small := UIStyle.ls(19, Color(UIStyle.INK, 0.8))
-	small.line_spacing = 4
-	_defeat_detail = Label.new()
-	_defeat_detail.label_settings = small
-	_defeat_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_defeat_detail)
-	var keys := HBoxContainer.new()
-	keys.alignment = BoxContainer.ALIGNMENT_CENTER
-	keys.add_theme_constant_override("separation", 28)
-	box.add_child(keys)
-	keys.add_child(UIStyle.key_hint("R", "重試", 16))
-	keys.add_child(UIStyle.key_hint("M", "回到地圖", 16))
+	# 晚餐畫面底下的紙卡在 _show_defeat 每次重做（scripts/ui/result_card.gd，全遊戲同一種）
 
-## 輸了：畫面染紅、中間一張筆記紙，大標題寫「怎麼輸的」，下面一句教你下次怎麼避開，再一顆「再試一次」。
-## （參考動作遊戲的死亡提示；外觀用全遊戲的手帳風格。原本的「晚餐畫面」不再自動切過去）
+## 輸了：跟其他大關一樣切到晚餐畫面，底下一張筆記紙：標題寫「怎麼輸的」，下面一句教你下次怎麼避開，
+## 再一顆「重來 ▶ R」（評審：四個大關的失敗卡長得都不一樣，要塞的沒有餐桌）。
+## 下面 _ko_* 是之前畫面染紅的版本，現在不用了，留著給之後想換回來的人參考
 var _spotted := false             # 這一輪有農夫看到家豪（教學關的星星：守衛沒發現家豪）
 var _death_cause := ""            # 最後一下是被什麼打到的：kick／boss／shell／bomb／rock／tower
 var _ko_layer: CanvasLayer
@@ -5271,16 +5277,21 @@ void fragment() {
 
 func _show_defeat() -> void:
 	defeat_shown = true
-	if _ko_layer == null:
-		_build_ko()
 	_preview.visible = false
-	var tip: Array = DEATH_TIPS.get(_death_cause, ["家豪倒下了", "換個時機或位置降下神蹟再試一次。"])
-	_ko_title.text = tip[0]
-	_ko_body.text = tip[1]
-	var left := farmers.filter(func(f): return f.alive()).size()
-	_ko_meta.text = "第 %d 次嘗試　｜　撐了 %.1f 秒　｜　還剩 %d 個敵人" % [attempts.size(), time, left]
-	_ko_layer.visible = true
-	_ko_t = 0.0
+	defeat_room.visible = true
+	defeat_room.cam.current = true
+	_hud_layer.visible = false
+	var main_hud := get_node_or_null("../HUD")
+	if main_hud:
+		main_hud.visible = false
+	var tip: Array = DEATH_TIPS.get(_death_cause, ["家豪被抓去當晚餐了……", "換個時機或位置降下神蹟再試一次。"])
+	if _defeat_paper and is_instance_valid(_defeat_paper):
+		_defeat_paper.queue_free()
+	# 提示原本是兩行（原因＋怎麼避開）：卡片上接成一句
+	_defeat_paper = ResultCards.defeat_card(String(tip[0]), String(tip[1]).replace("\n", ""))
+	_defeat_layer.add_child(_defeat_paper)
+	ResultCards.place_bottom(_defeat_paper)
+	_defeat_layer.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _process_ko(dt: float) -> void:
@@ -5313,6 +5324,7 @@ func _hide_defeat() -> void:
 	if main_hud:
 		main_hud.visible = true
 	_defeat_layer.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _refresh_slots() -> void:
 	if _hotbar == null:
@@ -5357,7 +5369,7 @@ func _make_start_button() -> Control:
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(h)
 	var t := Label.new()
-	t.text = "開始 →"
+	t.text = "開始 ▶"      # 跟其他大關同一個寫法（▶ 粉圓體沒有，共用字型會自動用符號字型補）
 	t.label_settings = UIStyle.ls(30, Color(1, 1, 1))
 	h.add_child(t)
 	h.add_child(UIStyle.keycap("Enter", 18))
@@ -5459,7 +5471,7 @@ func _show_win_card() -> void:
 	_hide_win_card()
 	_summary_panel.visible = false
 	# 左上角的目標紙條跟卡片列的是同一份條件、神蹟欄和敵人欄也用不到了：先收起來，畫面只留卡片
-	for c in [_goal_rows.get_parent() if _goal_rows else null, _enemy_col, _hotbar, _hearts.get_parent() if _hearts else null, _notice]:
+	for c in [_goal_rows.get_parent() if _goal_rows else null, _enemy_col, _hotbar, _me_card, _notice, _pause_btn, crosshair]:
 		if c is Control and (c as Control).visible:
 			(c as Control).visible = false
 			_win_hidden.append(c)
@@ -5469,14 +5481,18 @@ func _show_win_card() -> void:
 		if g[2]:
 			n += 1
 	var card := PanelContainer.new()
-	UIStyle.paper(card, 0.0)
+	UIStyle.paper(card, 0.012)
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	# 放右上角、上面一行標題（跟其他大關的過關卡同一個樣子；評審：要塞的卡在正中間、沒有標題）
+	ResultCards.skin(card)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	card.add_child(v)
+	var title := Label.new()
+	title.text = "過關！"
+	title.label_settings = UIStyle.ls(34, UIStyle.INK)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
 	# 三顆大星星：拿到的金色，沒拿到的同樣外框、紙色的底；依序彈出來
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -5488,7 +5504,7 @@ func _show_win_card() -> void:
 	for i in goals.size():
 		var st := Label.new()
 		st.text = "★"
-		st.label_settings = UIStyle.ls(84, gold if goals[i][2] else dull, 10, UIStyle.INK)
+		st.label_settings = UIStyle.ls(84, gold if i < n else dull, 10, UIStyle.INK)   # 拿到幾顆就從左邊亮幾顆（跟其他大關一樣）
 		st.resized.connect(func(): st.pivot_offset = st.size * 0.5)
 		st.scale = Vector2.ZERO
 		row.add_child(st)
@@ -5510,12 +5526,14 @@ func _show_win_card() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 4)
 	v.add_child(gap)
+	# 按鈕：全遊戲同一種（scripts/ui/result_card.gd）：「下一關 ▶ Enter」（最後一關「完成 ▶ Enter」）「R 重來」「M 地圖」
 	var keys := HBoxContainer.new()
 	keys.alignment = BoxContainer.ALIGNMENT_CENTER
-	keys.add_theme_constant_override("separation", 28)
+	keys.add_theme_constant_override("separation", 10)
 	v.add_child(keys)
-	keys.add_child(UIStyle.key_hint("Enter", "下一關" if world.get("next_door") != null else "回地圖", 18))
-	keys.add_child(UIStyle.key_hint("R", "再挑戰", 18))
+	keys.add_child(ResultCards.go_button(ResultCards.NEXT if world.get("next_door") != null else ResultCards.FINISH, ResultCards.NEXT_KEY))
+	ResultCards.key_hint(keys, ResultCards.RETRY_KEY, ResultCards.RETRY)
+	ResultCards.key_hint(keys, ResultCards.MAP_KEY, ResultCards.MAP)
 	_summary_panel.get_parent().add_child(card)
 	_win_card = card
 	# 先讓玩家看家豪歡呼一下，卡片再浮上來；星星一顆一顆彈出
@@ -5525,7 +5543,7 @@ func _show_win_card() -> void:
 	tw.tween_property(card, "modulate:a", 1.0, 0.25)
 	for i in stars.size():
 		var st: Label = stars[i]
-		var big := 1.25 if goals[i][2] else 1.0
+		var big := 1.25 if i < n else 1.0
 		tw.tween_property(st, "scale", Vector2.ONE * big, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		tw.tween_property(st, "scale", Vector2.ONE, 0.1)
 
@@ -5565,7 +5583,7 @@ func _show_summary() -> void:
 	for a in attempts.slice(maxi(attempts.size() - 5, 0)):
 		lines.append("  #%d　%s（%.1f 秒）" % [a.num, "勝" if a.outcome == "win" else "敗，剩 %d 個農夫" % a.left, a.time])
 	lines.append("")
-	lines.append("R 重試　M 地圖")
+	lines.append("R 重來　M 地圖")
 	_summary_label.text = "\n".join(lines)
 	_summary_panel.visible = true
 
@@ -5578,7 +5596,8 @@ func _tut_pages() -> Array:
 	var crew := farmers.filter(func(f): return not f.is_boss)
 	var has := {
 		"vision": not crew.is_empty(),
-		"first_strike": not crew.is_empty(),
+		# 教學關（stage_0）被守衛踢到就直接輸，沒有「掉一顆心還打得贏」這回事：不講先攻
+		"first_strike": not crew.is_empty() and int(world.get("stage") if world.get("stage") != null else 3) != 0,
 		"bomber": crew.any(func(f): return f.kind == "bomber"),
 		"cannon": has_cannon,
 		"turret": towers.any(func(t): return t.gun != null),
@@ -5600,7 +5619,35 @@ func _tut_pages() -> Array:
 					row[0] = keys
 			return p2)
 
-## 只自動跳出「這關有、玩家還沒學會」的頁面（記在存檔的 [mechanics]）；按 H 隨時可以看這關全部的頁面
+## 按 H 的速查卡（第一頁）：一句話講這一關怎麼過（含目標），下面列這關用得到的 2～3 個鍵。
+## 沒有示範動畫、圖示、操作表，卡片左邊的大框就不出現，整張卡只有標題、一句話、一排鍵帽。
+## 完整按鍵表在暫停選單（Esc）的「操作說明」，所以 H 不再放兩頁按鍵表。
+const STAGE_HELP := [
+	"守衛會踢倒走進紅色扇形的家豪：在他背後撒飼料，讓家豪繞過去偷襲。",
+	"打倒兩個農夫：在砲口前撒飼料，家豪會鑽進大砲，再用左鍵把他射上炮塔。",
+	"拿下三座炮塔：用大砲把家豪射上去、在梯子腳下撒飼料讓他爬上去，或用巨石撞倒。",
+	"打倒高台上的指揮官：趁他看別處時讓家豪爬梯子上去，或用東院的大砲把家豪射過去。",
+	"多一個神蹟「風」：把炮塔的砲口吹向守衛營地，或把巨石吹去撞倒炮塔。",
+]
+
+func _stage_page() -> Dictionary:
+	var st := clampi(int(world.get("stage") if world.get("stage") != null else 3), 0, STAGE_HELP.size() - 1)
+	var keys: Array = []
+	if SKILLS.size() > 1:
+		keys.append(["1～%d" % SKILLS.size(), "選神蹟"])
+		keys.append(["LMB", "施放／發射" if has_cannon else "施放"])
+	else:
+		keys.append(["W／A／S／D", "飄移"])
+		keys.append(["LMB", "撒%s" % SKILLS[0].name])
+	keys.append(["Enter", "開打"])
+	var title := String(world.get("stage_name")) if world.get("stage_name") else "這一關"
+	return {"id": "stage", "title": title, "body": STAGE_HELP[st], "keys": keys}
+
+## 按 H 的整疊：這一關＋這關用得到的機制和神蹟說明（按鍵表在暫停選單，這裡不放）
+func _help_pages() -> Array:
+	return [_stage_page()] + _tut_pages().filter(func(pg): return not String(pg.id) in ["controls", "controls_more"])
+
+## 只自動跳出「這關有、玩家還沒學會」的頁面（記在存檔的 [mechanics]），而且都在準備階段（開打後不跳卡片）
 func start_tutorial() -> void:
 	if _tut_seen:
 		return
@@ -5685,12 +5732,14 @@ func _show_first_hint(on: bool) -> void:
 #   tip_tab     開打後家豪跑出畫面 → Tab 俯看全場
 #   tip_height  有炮塔的關卡、準備階段 → Space／Shift 飛高看清楚
 # 道具的說明頁等玩家第一次選到那個神蹟才跳（_explain_skill）。
-# 有些規則等它第一次發生才講（_explain_later）：
-#   first_strike    家豪第一次被農夫踢中（停一下讓玩家看清楚，再暫停說明）
-#   commander_rage  指揮官發怒（等炮塔升起的過場播完）
+# 開打之後（即時進行中）絕對不跳會暫停遊戲的卡片：評審看到新手以為當機。
+#   first_strike    「先攻決勝負」改在準備階段跟其他機制一起跳（第一次進有農夫的小關）；
+#                   萬一開打時還沒看過，家豪第一次被踢中時只在畫面下方出現一句提示（不暫停、幾秒後自己收起來）
+#   commander_rage  指揮官發怒（等炮塔升起的過場播完）：同樣只出畫面下方的提示（_run_hint）
 
-## "vision"（農夫的視線）、"turret"（炮塔）不自動跳：紅色扇形、地上的紅圈看了就懂，按 H 還是看得到
-const JIT_PAGES := ["controls", "controls_more", "feed", "banana", "rock", "wind", "first_strike", "commander_rage", "vision", "turret"]
+## 不在開場自動跳的頁面："vision"（農夫的視線）、"turret"（炮塔）紅色扇形、地上的紅圈看了就懂；
+## 按鍵表在暫停選單；道具頁第一次選到才跳；發怒只在戰鬥中發生（改成提示）
+const JIT_PAGES := ["controls", "controls_more", "feed", "banana", "rock", "wind", "commander_rage", "vision", "turret"]
 ## 弱引導：一進關畫面下方什麼都不寫。玩家卡在某一步這麼多秒（還沒做到）才淡淡提示那一步；做到了就收起來
 const STUCK_HINT := {"look": 8.0, "move": 10.0, "cast": 15.0, "start": 12.0}
 const TIP_TIME := 7.0
@@ -5841,10 +5890,83 @@ func _tick_later(dt: float) -> void:
 	var pg := _tut_pages().filter(func(p): return p.id == it.id)
 	if pg.is_empty():
 		return
+	if phase == Phase.RUNNING:
+		# 即時進行中：不暫停、不跳卡片，畫面下方出一句提示，幾秒後自己收起來
+		_run_hint(String(it.id))
+		return
 	_tut_fresh = [it.id]
 	_tut.set_pages(pg)
 	_set_tut_step(0)
 	_fix_tut_glyphs()
+
+# ---- 戰鬥中的提示（像字幕）：畫面下方中間一張米色小紙片，標題＋一兩句話，不暫停、不用按鍵，時間到自己淡出
+const RUN_HINT_TIME := 7.0
+const RUN_HINTS := {
+	"first_strike": ["先攻決勝負", "被農夫先踢到，家豪會掉一顆心。用香蕉皮或從背後偷襲，讓家豪先啄到他。"],
+	"commander_rage": ["指揮官發怒了", "地上出現紅線，就是他要衝過去的路線。衝空了他會頭暈，趁這時候啄他；讓他衝過香蕉皮也會摔一跤。"],
+}
+var _hint_panel: PanelContainer
+var _hint_title: Label
+var _hint_body: Label
+var _hint_t := -1.0
+
+func _build_run_hint(layer: CanvasLayer) -> void:
+	_hint_panel = PanelContainer.new()
+	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_panel.add_theme_stylebox_override("panel", UIStyle.slip_box(Vector2(20, 10)))
+	_hint_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_hint_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hint_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hint_panel.offset_bottom = -28   # 最下面一排的中間：左下是神蹟欄和愛心、右下是 H，中間空著
+	_hint_panel.visible = false
+	layer.add_child(_hint_panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_panel.add_child(box)
+	_hint_title = Label.new()
+	_hint_title.label_settings = UIStyle.ls(20, UIStyle.accent())
+	_hint_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_hint_title)
+	_hint_body = Label.new()
+	_hint_body.label_settings = UIStyle.ls(19, UIStyle.INK)
+	_hint_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint_body.custom_minimum_size = Vector2(560, 0)
+	_hint_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_hint_body)
+
+## 戰鬥中講一條規則：只出提示、記成學會了（之後不再講，也不會在準備階段再跳那一頁）
+func _run_hint(id: String) -> void:
+	var txt: Array = RUN_HINTS.get(id, [])
+	if txt.is_empty():
+		var pg := TUT_PAGES.filter(func(p): return p.id == id)
+		if pg.is_empty():
+			return
+		txt = [String(pg[0].title), String(pg[0].body).get_slice("\n", 0)]
+	if not _auto_run():
+		FortProgress.mark_known([id])
+	if _hint_panel == null:
+		return
+	_hint_title.text = txt[0]
+	_hint_body.text = txt[1]
+	_hint_panel.reset_size()   # 照這次的字數重算高度（不然會沿用上一次的）
+	_hint_panel.visible = true
+	_hint_panel.modulate.a = 0.0
+	_hint_t = 0.0
+
+func _hide_run_hint() -> void:
+	_hint_t = -1.0
+	if _hint_panel:
+		_hint_panel.visible = false
+
+func _tick_run_hint(dt: float) -> void:
+	if _hint_t < 0.0:
+		return
+	_hint_t += dt
+	var a := minf(clampf(_hint_t / 0.3, 0.0, 1.0), clampf((RUN_HINT_TIME - _hint_t) / 0.5, 0.0, 1.0))
+	_hint_panel.modulate.a = a
+	if _hint_t >= RUN_HINT_TIME:
+		_hide_run_hint()
 
 var _tut_btns: Array = []
 
@@ -6184,6 +6306,19 @@ func _build_pause_menu() -> void:
 	pause_menu.hotkey = false          # Esc 由 _input 自己判斷：教學彈窗、進場鏡頭開著的時候不搶
 	pause_menu.picked.connect(_on_pause_picked)
 	add_child(pause_menu)
+	# 右上角的圓暫停按鈕（評審：其他大關都有，要塞沒有）；右上角的敵人欄往左讓出位置
+	if _hud_layer and not "--autotest" in OS.get_cmdline_user_args():
+		var btn := pause_menu.make_button()
+		btn.name = "PauseButton"
+		btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		btn.offset_right = -14
+		btn.offset_left = -14 - btn.size.x
+		btn.offset_top = 10
+		btn.offset_bottom = 10 + btn.size.y
+		_hud_layer.add_child(btn)
+		_pause_btn = btn
+		if _enemy_col:
+			_enemy_col.offset_right = -14 - btn.size.x - 10
 
 func _input(event: InputEvent) -> void:
 	if pause_menu == null or pause_menu.is_open or _intro_i >= 0 or (_tut and _tut.is_open()):

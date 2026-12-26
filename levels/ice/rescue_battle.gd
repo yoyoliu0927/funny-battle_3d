@@ -160,6 +160,16 @@ func _tutorial_steps() -> Array:
 func tut_on() -> bool:
 	return tut != null and tut.active()
 
+## 攤位模式換人（scripts/booth.gd）：這次開遊戲記住的星星、過關次數、看過的教學都忘掉
+static func booth_forget() -> void:
+	best_stars.clear()
+	win_count.clear()
+	_ice_tut_seen.clear()
+
+## 攤位模式自動示範：這一關先當作看過教學（教學會停住畫面等人按）
+static func booth_skip_tut(key: String) -> void:
+	_ice_tut_seen[key] = true
+
 func _start_tut() -> void:
 	var key := String(get_parent().scene_file_path)
 	if _ice_tut_seen.has(key):
@@ -699,6 +709,8 @@ func _warm_fx() -> void:
 		root.add_child(say)
 		UISkin.plate(say, "bubble")
 	for i in 3:
+		if not is_inside_tree():
+			return               # 這三格之間場景被換掉了（攤位模式換人、重新示範）：節點跟著場景一起刪，不用再等
 		await get_tree().process_frame
 	if is_instance_valid(root):
 		root.queue_free()
@@ -887,6 +899,11 @@ func _refresh_list() -> void:
 		_list_rows.remove_child(c)
 		c.queue_free()
 	var best := _best()
+	# 最上面一行「目標」：跟森林、霧山、要塞左上角的清單同一個標題（評審：三種寫法：沒寫、目標、星星）
+	var head := Label.new()
+	head.text = "目標"
+	head.label_settings = UISkin.ls(20, UISkin.INK)
+	_list_rows.add_child(head)
 	for c in _checklist():
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
@@ -965,7 +982,8 @@ func _update_buttons(cut: bool) -> void:
 		_ui2.add_child(rbx)
 		rbx.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 		rbx.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-		rbx.offset_right = -26
+		# 排在右上角暫停鈕的左邊（原本疊在暫停鈕下面，評審說「Esc 暫停和 R 鍵重疊」）
+		rbx.offset_right = -26 - ((_pause_btn.size.x + 12.0) if _pause_btn else 0.0)
 		rbx.offset_top = 22
 		_retry_box = rbx
 	_start_box.visible = phase == Phase.PREPARE and not cut and not _demo_playing and not defeat_shown
@@ -1441,7 +1459,8 @@ func _show_defeat() -> void:
 	btns.add_theme_constant_override("separation", 10)
 	v.add_child(btns)
 	btns.add_child(_go_button("重來 ▶", "R"))
-	_key_hint(btns, "M", "地圖")
+	if not Booth.on():
+		_key_hint(btns, "M", "地圖")      # 攤位模式按 M 沒作用（鎖住地圖），卡片上就不寫
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -1457,6 +1476,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	super(event)
 
 func _go_next() -> void:
+	if Booth.on() and Booth.is_last(stage_id) and has_node("Booth"):
+		get_node("Booth").thanks_and_restart()   # 攤位路線（冰羽踏雪 1～3）走完：謝謝試玩、換下一位
+		return
 	if _finale_t >= 0.0:
 		# 收尾播放中：第一次按 Enter 直接跳到最後的卡片，卡片出來之後再按就回地圖
 		if _finale_t < FINALE_CARD:
@@ -3060,6 +3082,39 @@ func _update_labels(now: int) -> void:
 			else:
 				l.global_position = f.pos + Vector3(0, float(e.dy) + f.air, 0) + (e.get("off", Vector3.ZERO) as Vector3)
 		_face_label(e)
+	_separate_bubbles()
+
+## 對白泡泡在畫面上疊在一起（兩個人站得近、鏡頭剛好從側面拍）：後面那個往上挪，最多挪 4 格。
+## 評審第 4 輪：攤位示範結尾「唉……可以回家了嗎」和「謝謝家豪！」字壓字（示範一直重播，很多人會看到）
+func _separate_bubbles() -> void:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null:
+		return
+	var vs := get_viewport().get_visible_rect().size
+	var fwd := -cam.global_basis.z
+	var placed: Array = []
+	# 企鵝的「謝謝家豪！」是場地那邊畫的（rescue_world.gd 的 _cage_label），不在 _labels 裡：先把它的位置佔住
+	var cl = world.get("_cage_label") if world else null
+	if cl is Label3D and (cl as Label3D).visible and (cl as Label3D).text != "" and not cam.is_position_behind((cl as Label3D).global_position):
+		var cw := vs.x * 0.028 * float((cl as Label3D).text.length()) + 40.0
+		var ch := vs.y * 0.075
+		placed.append(Rect2(cam.unproject_position((cl as Label3D).global_position) - Vector2(cw, ch) * 0.5, Vector2(cw, ch)))
+	for e in _labels:
+		if not e.get("fixed", false) or not is_instance_valid(e.node):
+			continue
+		var l := e.node as Label3D
+		if not l.visible or cam.is_position_behind(l.global_position):
+			continue
+		var w := vs.x * 0.028 * float(l.text.length()) + 40.0      # 泡泡大約多寬、多高（fixed_size 的字，畫面上大小固定）
+		var h := vs.y * 0.075
+		var r := Rect2(cam.unproject_position(l.global_position) - Vector2(w, h) * 0.5, Vector2(w, h))
+		var lift := 0
+		while lift < 4 and placed.any(func(o): return (o as Rect2).intersects(r)):
+			r.position.y -= h + 6.0
+			lift += 1
+		if lift > 0:
+			l.global_position = cam.project_position(r.get_center(), maxf((l.global_position - cam.global_position).dot(fwd), 0.5))
+		placed.append(r)
 
 var _pop_n := 0
 
@@ -3743,6 +3798,12 @@ func _show_summary() -> void:
 	v.add_theme_constant_override("separation", 12)
 	_card = v
 	_summary_panel.add_child(v)
+	# 最上面一行標題（森林、霧山、要塞的過關卡都有，評審：冰雪、丹穴山的沒有）
+	var title := Label.new()
+	title.text = _card_title()
+	title.label_settings = UISkin.ls(34, UISkin.INK)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
 	# 三顆大星：拿到幾顆就從左邊亮幾顆（沒拿到的＝同樣的外框、紙色的底）
 	var stars := HBoxContainer.new()
 	stars.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -3780,6 +3841,13 @@ func _show_summary() -> void:
 			hint_l.visible = false           # 提示不直接攤開：按住 H 才看
 			v.add_child(hint_l)
 			_hint_rows.append(hint_l)
+	var note := _card_note()
+	if note != "":
+		var nl := Label.new()
+		nl.text = note
+		nl.label_settings = UISkin.ls(20, UISkin.accent())
+		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(nl)
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 6)
 	v.add_child(gap)
@@ -3789,8 +3857,17 @@ func _show_summary() -> void:
 	v.add_child(btns)
 	btns.add_child(_go_button("完成 ▶" if _is_last_stage() else "下一關 ▶", "Enter"))
 	_key_hint(btns, "R", "重來")
-	_key_hint(btns, "M", "地圖")
+	if not Booth.on():
+		_key_hint(btns, "M", "地圖")      # 攤位模式按 M 沒作用（鎖住地圖），卡片上就不寫
 	_summary_panel.visible = true
+
+## 過關卡上多一行說明（例如「這兩顆星要分兩局拿」）；空字串＝不寫
+func _card_note() -> String:
+	return ""
+
+## 過關卡的標題（丹穴山可以覆寫）
+func _card_title() -> String:
+	return "企鵝救出來了！"
 
 ## 鍵帽：白底、深色邊、底邊厚一點的小方塊
 func _keycap(key: String) -> Label:

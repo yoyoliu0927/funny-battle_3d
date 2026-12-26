@@ -29,7 +29,7 @@ const BOMB_DRAG := 8.0                   # 沒有風的時候，水平速度多�
 const BOMB_LIFE := 30.0                  # 飛太久（飛出島外）就消失
 const WIND_KEEP := 0.2                   # 放開風之後，風還算在吹幾秒
 const BOMB_SIZE := 1.25                  # 岩漿球看起來多大（半徑）
-const BOMB_RADIUS := 3.4                 # 落地時燙到多大一圈
+const BOMB_RADIUS := 3.9                 # 落地時燙到多大一圈（地上的落點圈也是這麼大；原本 3.4，打會走的人太難中）
 const BOMB_DAMAGE := 8.0                 # 農夫被燙到扣多少血（農夫 8、守衛 12）
 const BOMB_BIRD_DAMAGE := HIT_HALF       # 家豪被燙到扣多少血（半顆心；最多燙到剩半顆）
 const POOL_TIME := 3.5                   # 落地的岩漿過幾秒冷掉消失
@@ -53,7 +53,10 @@ const KNIGHT_CD := 2.2                   # 騎士打完一下要等幾秒才能�
 const KNOCK_BACK := 5.0                  # 家豪被打到往後飛多遠
 const KNOCK_TIME := 0.7                  # 飛幾秒
 const KNOCK_PEAK := 1.5                  # 飛多高
-const FLEE_TIME := 5.0                   # 被打之後逃幾秒，再回去啄
+const FLEE_TIME := 6.5                   # 被打之後逃幾秒，再回去啄（玩家趁這段時間把岩漿球送過去；原本 5 秒，評審覺得太難）
+## 農夫都倒下、飛機飛過來的時候，家豪趁空檔喘口氣，回這麼多血（一顆心）。
+## 打完農夫通常只剩一兩顆心，豪王那一段一下就輸了（評審：太難）；什麼都不做還是一定輸（豪王啄不動）
+const BREATHER_HEAL := HIT_FULL
 const PECK_REACH := 2.0                   # 家豪衝到離騎士多近就啄（要比騎士出手的距離遠一點，才啄得到第一下）
 const PECK_SPEED := 2.8                  # 家豪衝過去啄騎士的速度
 const FLEE_SPEED := 2.3                  # 家豪躲騎士的時候跑多快
@@ -68,12 +71,10 @@ var _skip_farmers := false               # 這一局是從騎士那一段重來�
 var _boss_phase := false                 # 已經打到騎士這一段了：輸了重來（R）就從這裡開始，不用重打農夫
 var _plane: Node3D
 var _boss_cut := -1.0                    # 騎士登場的特寫播了幾秒（< 0 = 沒在播）
-var _boss_line := 0                      # 台詞說到第幾句了
+var _boss_line := 0                      # 下一句要說第幾句（說完 = BOSS_LINES.size()）
 var _boss_back := Transform3D.IDENTITY
 var _boss_head := 0.0
-var _boss_next := false                  # 玩家按了 Enter：換下一句
-var _boss_line_t := 0.0                  # 這一句已經出現幾秒了
-var _boss_hint: Label                    # 對話框右下角的「Enter ▶」
+var _boss_line_t := -1.0                 # 這一句已經出現幾秒了（< 0 = 沒在說話）
 var _kn_cd := 0.0                        # 騎士還要等多久才能再打
 var _bird_mode := 0                      # 家豪對騎士：0 衝過去啄、1 被打飛、2 逃開
 var _bird_t := 0.0
@@ -116,6 +117,16 @@ func _enemy_specs() -> Array:
 			"hp": 16.0, "speed": 1.5, "immune_peck": true, "bar_y": 3.5, "hears_noise": false},
 	]
 
+## 農夫錯開加入（做法見 island_battle.gd 的 _join_at）：農夫1 照常，另外兩個開打後幾秒才注意到家豪，
+## 玩家有時間先用岩漿球、沙地一個一個解決。豪王家豪啄不動，什麼都不做一定輸（測試量的：開打 13.9 秒倒下）。
+## 第三小關變簡單的其他幾處（評審：照提示玩的自動玩家只剩 1/6 血）：岩漿燙到的範圍 BOMB_RADIUS 3.4 → 3.9、
+## 飛機來的時候家豪回一顆心（BREATHER_HEAL）、豪王講完話家豪先躲開、豪王也要等一下才出手、被打之後逃久一點（FLEE_TIME）。
+## levels/liuchiyu/tests/play.gd 的自動玩家換五種速度（--start、--gap）都打贏、都三星，最少剩 3/6
+const JOIN_AT := {"農夫2": 11.0, "農夫3": 13.0}
+
+func _join_at() -> Dictionary:
+	return JOIN_AT
+
 ## 盔甲騎士一開始不在場上：一般敵人都倒下之後，一架飛機飛過場地，他從飛機上跳下來，落地之後才開打
 ## （落地之後就照一般敵人的行為追家豪）。還沒落地之前什麼都碰不到他
 func _tick_enemy(f: Fighter, dt: float) -> void:
@@ -154,18 +165,33 @@ const BOSS_LINES := [
 	"真沒想到你可以過這一關，但到此為止了。",
 	"接下來就由我豪王來當你的對手。",
 	"我這身盔甲可是免疫大部分攻擊。",
-	"只是不通風很熱而已...",        # 提示玩家：他怕熱，要用岩漿
+	"只是不通風很熱而已……",        # 提示玩家：他怕熱，要用岩漿
 ]
-const BOSS_MIN_LINE := 0.3       # 一句話至少出現幾秒才能按 Enter 換下一句（避免一下按太快跳過兩句）
+## 台詞是字幕（畫面下方的對話框），一句停幾秒自己換下一句，不用按鍵、遊戲也不會停下來等。
+## （以前每一句都要按 Enter 才換，四句話的時間整個戰局停著，新手以為遊戲當掉了）
+const BOSS_LINE_TIME := 2.6
+## 登場的特寫只拍一下：時間到鏡頭就還給玩家、豪王開始動，後面幾句變成邊打邊說
+const BOSS_CUT_TIME := 2.4
 
-## 騎士落地：鏡頭拉到他面前，他把話說完才開打（鏡頭原本的位置先記下來）
-## 台詞不會自己換：每一句都停在畫面上，按 Enter 才換下一句，最後一句再按 Enter 就開打
+func _knight() -> Fighter:
+	for f in enemies:
+		if f.kind == "knight":
+			return f
+	return null
+
+## 豪王還在說台詞（還沒說完）
+func _boss_talking() -> bool:
+	return _boss_line_t >= 0.0
+
+## 騎士落地：鏡頭拉到他面前拍一下（鏡頭原本的位置先記下來），同時開始說第一句
 func _start_boss_cut() -> void:
+	var knight := _knight()
+	if knight:
+		_boss_line = 0
+		_say_boss_line(knight)
 	if player == null or _boss_cut >= 0.0:
 		return
 	_boss_cut = 0.0
-	_boss_line = 0
-	_boss_next = false
 	_boss_back = player.global_transform
 	var head := player.get_node_or_null("Head") as Node3D
 	_boss_head = head.rotation.x if head else 0.0
@@ -175,11 +201,13 @@ func _end_boss_cut() -> void:
 	if _boss_cut < 0.0:
 		return
 	_boss_cut = -1.0
-	_boss_next = false
-	if _boss_hint:
-		_boss_hint.visible = false
-	if _dialog and _dialog.t >= 0.0:
-		_dialog.t = maxf(_dialog.t, DialogBox.SHOW_TIME - 0.3)     # 最後一句滑下去收起來
+	# 特寫拍完：家豪被這麼大一隻嚇到，先躲開一陣子（FLEE_TIME 秒）才衝上去啄他——
+	# 玩家有時間先劈火山、把第一顆岩漿球送過去（以前特寫一結束家豪就衝上去被打，評審：太難）
+	if phase == Phase.RUNNING and bird.alive():
+		_bird_mode = 2
+		_bird_t = FLEE_TIME
+		_pecked = false
+		_kn_cd = KNIGHT_CD        # 豪王剛講完話，也要一下子才出手（不然家豪剛好站在旁邊就白挨一下）
 	if player:
 		player.global_transform = _boss_back
 		var head := player.get_node_or_null("Head") as Node3D
@@ -188,67 +216,45 @@ func _end_boss_cut() -> void:
 		player.set("velocity", Vector3.ZERO)
 		player.set_physics_process(true)
 
-## 每一畫面：鏡頭擺在騎士斜前方、比他矮一點往上看；台詞一句一句說（按 Enter 換下一句），說完鏡頭還給玩家
+## 說下一句。對話框已經在畫面上的話直接換字，不要每一句都重新滑上來
+func _say_boss_line(knight: Fighter) -> void:
+	if _boss_line >= BOSS_LINES.size():
+		_boss_line_t = -1.0
+		return
+	var showing: bool = _dialog != null and _dialog.t >= 0.0
+	say_as(knight, BOSS_LINES[_boss_line])
+	if showing:
+		_dialog.t = 0.26
+	_boss_line += 1
+	_boss_line_t = 0.0
+
+## 每一畫面：台詞照時間一句一句換（說完最後一句，對話框自己滑下去）；
+## 特寫的時候鏡頭擺在騎士斜前方、比他矮一點往上看，時間到就還給玩家
 func _tick_boss_cut() -> void:
+	var knight := _knight()
+	if _boss_line_t >= 0.0:
+		if knight == null or not knight.alive() or phase != Phase.RUNNING:
+			_boss_line_t = -1.0
+		else:
+			_boss_line_t += 1.0 / 60.0
+			if _boss_line_t >= BOSS_LINE_TIME:
+				_say_boss_line(knight)
 	if _boss_cut < 0.0:
 		return
-	var knight: Fighter = null
-	for f in enemies:
-		if f.kind == "knight":
-			knight = f
 	if knight == null or not knight.alive():
 		_end_boss_cut()
 		return
 	_boss_cut += 1.0 / 60.0
-	_boss_line_t += 1.0 / 60.0
-	var next := _boss_next and _boss_line_t >= BOSS_MIN_LINE
-	_boss_next = false          # 太早按的那一下不算，要等這一句出現夠久再按
-	if _boss_line == 0 or next:
-		if _boss_line >= BOSS_LINES.size():
-			_end_boss_cut()     # 最後一句也看完了：開打
-			return
-		say_as(knight, BOSS_LINES[_boss_line])
-		_boss_line += 1
-		_boss_line_t = 0.0
-	elif _dialog:
-		if _dialog.t < 0.0:
-			say_as(knight, BOSS_LINES[_boss_line - 1])     # 被別的東西收掉了：再顯示一次
-		else:
-			_dialog.t = minf(_dialog.t, 0.3)     # 對話框本來 3.2 秒會自己收：滑上來之後就一直停著，等玩家按 Enter
-	_tick_boss_hint()
+	if _boss_cut >= BOSS_CUT_TIME:
+		_end_boss_cut()
+		return
 	var fwd := Vector3(sin(knight.yaw), 0.0, cos(knight.yaw))
 	var side := Vector3(fwd.z, 0.0, -fwd.x)
 	_aim_camera(knight.pos + fwd * 4.4 + side * 1.7 + Vector3(0.0, 1.7, 0.0), knight.pos + Vector3(0.0, 2.1, 0.0))
 
-## 對話框右下角一閃一閃的「Enter ▶」：告訴玩家要按 Enter 才會換下一句
-func _tick_boss_hint() -> void:
-	if _dialog == null:
-		return
-	if _boss_hint == null:
-		_boss_hint = Label.new()
-		_boss_hint.text = "Enter ▶"
-		_boss_hint.add_theme_font_size_override("font_size", 20)
-		_boss_hint.add_theme_color_override("font_color", Color(1.0, 0.95, 0.8))
-		_boss_hint.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.03))
-		_boss_hint.add_theme_constant_override("outline_size", 6)
-		_boss_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_dialog.add_child(_boss_hint)
-	# 對話框畫在這個 Control 的正中間、上緣，寬 W 高 H（見 scripts/ui/dialog_box.gd）
-	_boss_hint.position = Vector2((_dialog.size.x + DialogBox.W) * 0.5 - 100.0, DialogBox.H - 34.0)
-	_boss_hint.visible = _boss_line_t >= BOSS_MIN_LINE
-	_boss_hint.modulate.a = 0.55 + 0.45 * sin(_boss_cut * 5.0)
-
 ## 騎士登場的特寫也算鏡頭被借走：神的手收起來
 func _camera_borrowed() -> bool:
 	return _boss_cut >= 0.0 or super()
-
-## 騎士登場的特寫播放中：Enter 是「下一句」，不是共用的「開打」
-func _unhandled_input(event: InputEvent) -> void:
-	if _boss_cut >= 0.0 and event.is_action_pressed("battle_start") and not event.is_echo():
-		_boss_next = true
-		get_viewport().set_input_as_handled()
-		return
-	super(event)
 
 ## 劈火山的時候烏雲拉得很高（雷道具會問）：不然噴出來的岩漿球會被烏雲擋住
 func thunder_cloud_height(p: Vector3) -> float:
@@ -261,7 +267,22 @@ func _tick_knight(f: Fighter, dt: float) -> void:
 		super._tick_enemy(f, dt)
 		return
 	if _boss_cut >= 0.0:
-		anim(f, "Idle")        # 登場的特寫：站著把話說完
+		anim(f, "Idle")        # 登場的特寫（只拍一下）：站著亮相，台詞邊打邊說
+		return
+	# 被沙子吹進眼睛（南邊那塊沙地就是對著他落地的地方）：站在原地揉眼睛，不走也不打人，正好用岩漿球砸。
+	# 以前豪王不理沙子，而且 blind_t 不會倒數，頭上那圈「看不見」的紅葉子一直轉不停
+	var blind: float = f.data.get("blind_t", 0.0)
+	if blind > 0.0:
+		blind -= dt
+		f.data["blind_t"] = blind
+		f.kb_vel = Vector3.ZERO
+		if f.state != "blind":
+			f.set_state("blind")
+			anim(f, "HitRecieve", 0.6)
+		if blind <= 0.0:
+			f.data.erase("blind_t")
+			f.set_state("walk")
+			log_event("%s的眼睛好了" % f.name)
 		return
 	_kn_cd = maxf(_kn_cd - dt, 0.0)
 	f.aggro = true
@@ -307,21 +328,26 @@ func _knight_strike(f: Fighter) -> void:
 func _tutorial_texts() -> Array:
 	return ["用雷劈火山口，岩漿球飛出來之後按住風，把它吹到敵人身上或湖裡。雷和風都不能直接對人用；對著沙地吹風，沙子會讓下風處的敵人看不見。敵人站在湖水裡的時候用雷劈湖，也能把他電倒。"]
 
-## 最後一關過了：整個大關拿到幾顆星星（每一小關三顆：過關、打倒所有敵人、場上那顆星星）
+## 最後一關過了：整個大關拿到幾顆星星（每一小關三顆：過關、用神蹟做到的事、場上那顆星星）
 func _win_line() -> String:
-	# 打贏最後一關的這一刻，「打倒所有敵人」和「過關」兩顆就都到手了
-	mark_goal(3, "foes")
+	# 打贏最後一關的這一刻，「過關」就到手了
 	mark_goal(3, "clear")
 	var total: int = world.STAR_TOTAL * 3
 	var n := 0
 	for k in range(1, world.STAR_TOTAL + 1):
-		for id in ["clear", "foes"]:
+		for id in ["clear", "feat"]:
 			n += 1 if goal_done(k, id) else 0
 		n += 1 if world.star_taken(k) else 0
 	return "過關！星星 %d / %d" % [n, total]
 
 func _prepare_hint() -> String:
 	return "準備中：開打後用雷劈火山口，再用風把岩漿塊吹向敵人　按 Enter 開始"
+
+## 輸了的時候的提示：打到豪王那一段就講豪王的弱點，不然講火山怎麼用
+func _defeat_tip() -> String:
+	if _boss_phase:
+		return "提示：豪王的盔甲怕熱：把岩漿球吹到他頭上；他走進湖裡的時候，用雷劈湖也行。"
+	return "提示：雷劈火山口噴出岩漿球，按住風把它吹到農夫頭上，再放開讓它掉下去。"
 
 # ---------------------------------------------------------------- 開場、重試
 
@@ -331,7 +357,53 @@ func _level_setup() -> void:
 	for f in enemies:
 		if f.kind == "knight":
 			_armor(f)
+			# 對話框和右上角敵人欄的頭像：跟場上的盔甲騎士同一張臉（不然對話框是草帽農夫、敵人欄是共用的高帽老闆）
+			f.portrait = _knight_portrait()
 	_build_plane()
+
+var _knight_tex: Texture2D
+
+## 豪王的頭像：照場上那套盔甲畫（見 _armor）——鐵灰色的圓頭盔、一條黑色的眼縫、頭頂一道紅色羽飾、
+## 底下深色的胸甲加一道紅紋。跟第二小關守門員的頭像一樣用程式畫成一張圖（只畫一次）
+func _knight_portrait() -> Texture2D:
+	if _knight_tex:
+		return _knight_tex
+	var n := 96
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var plate := Color(0.52, 0.56, 0.66)
+	var shine := Color(0.72, 0.76, 0.86)
+	var steel := Color(0.30, 0.33, 0.40)
+	var dark := Color(0.07, 0.07, 0.09)
+	var red := Color(0.82, 0.12, 0.12)
+	var hc := Vector2(48, 52)
+	for y in n:
+		for x in n:
+			var p := Vector2(x + 0.5, y + 0.5)
+			var c := Color(0, 0, 0, 0)
+			var in_helm := p.distance_to(hc) <= 30.0
+			# 胸甲（頭盔底下露出來的一截）＋胸前的紅紋
+			if Rect2(12, 76, 72, 20).has_point(p):
+				c = steel
+			if Rect2(42, 78, 12, 18).has_point(p):
+				c = red
+			# 頭盔：一顆圓，左上一塊亮面
+			if in_helm:
+				c = plate
+				if p.distance_to(Vector2(37, 40)) <= 9.0:
+					c = shine
+			# 眼縫、中間一道直的護鼻
+			if in_helm and Rect2(22, 50, 52, 8).has_point(p):
+				c = dark
+			if in_helm and Rect2(46, 58, 4, 20).has_point(p):
+				c = steel
+			# 頭頂的紅色羽飾
+			if Rect2(42, 4, 12, 22).has_point(p) or p.distance_to(Vector2(48, 7)) <= 7.0:
+				c = red
+			if c.a > 0.0:
+				img.set_pixel(x, y, c)
+	_knight_tex = ImageTexture.create_from_image(img)
+	return _knight_tex
 
 ## 一架小飛機（幾個方塊拼的）：機身、主翼、尾翼、螺旋槳。機頭朝 +z
 func _build_plane() -> void:
@@ -398,6 +470,10 @@ func _step_plane(dt: float) -> void:
 			_drop_t = 0.0
 			_boss_phase = true
 			log_event("一架飛機飛過來了")
+			if bird.alive() and bird.hp < bird.max_hp:
+				bird.hp = minf(bird.hp + BREATHER_HEAL, bird.max_hp)
+				log_event("家豪趁空檔喘口氣（回到 %d）" % ceili(bird.hp))
+				pop_word("喘口氣！", bird, 1.9)
 	if _drop_t >= 0.0:
 		_drop_t += dt
 
@@ -480,6 +556,7 @@ func _level_reset() -> void:
 	_wind_t = 0.0
 	_nothing_said = false
 	_end_boss_cut()
+	_boss_line_t = -1.0
 	_kn_cd = 0.0
 	_bird_mode = 0
 	_pecked = false
@@ -552,8 +629,10 @@ func _shock_lake(p: Vector3) -> void:
 		f.heavy = false
 		f.set_state("dead" if f.hp <= 0.0 else "down")
 		log_event("%s在湖裡被電倒了（剩 %d）" % [f.name, ceili(f.hp)])
+		pop_word("電到了！", f, 3.4 if f.kind == "knight" else 2.7)
 	if n == 0:
 		log_event("雷劈在湖上，水裡沒有人")
+
 
 ## 風吹過來（按住吹的每一步，風道具會叫這個）：記下風向，飛在空中的岩漿塊會順著飄
 func on_wind(_p: Vector3, dir: Vector3, _dt: float) -> void:
@@ -605,7 +684,7 @@ func nearest_enemy(from: Vector3) -> Fighter:
 	var best: Fighter = null
 	var bd := INF
 	for f in enemies:
-		if f.alive() and f.kind != "knight":
+		if f.alive() and f.kind != "knight" and not _busy(f):
 			var d := flat_dist(from, f.pos)
 			if d < bd:
 				bd = d
@@ -647,9 +726,9 @@ func _flee_knight(dt: float) -> void:
 				_pecked = true
 				bird.yaw = atan2(to.x, to.z)
 				log_event("家豪啄了%s一下，完全沒用" % knight.name)
-				if not _nothing_said:
+				if not _nothing_said and not _boss_talking():        # 豪王還在說台詞：先不插話，下一次啄他再說
 					_nothing_said = true
-					say("THERE IS NOTHING I CAN DO", _napoleon_tex)
+					say(NOTHING_LINE, _napoleon_tex)
 		1:
 			# 被打飛：往後飛一小段
 			_bird_t = minf(_bird_t + dt / KNOCK_TIME, 1.0)
@@ -790,6 +869,7 @@ func _land(at: Vector3) -> void:
 			anim(f, "Death")
 			f.set_state("dead" if f.hp <= 0.0 else "down")
 			log_event("岩漿燙到%s（剩 %d）" % [f.name, ceili(f.hp)])
+			pop_word("好燙！", f, 3.4 if f.kind == "knight" else 2.7)
 			n += 1
 	if bird.alive() and bird.air < 0.5 and flat_dist(bird.pos, at) <= BOMB_RADIUS:
 		log_event("岩漿燙到家豪")

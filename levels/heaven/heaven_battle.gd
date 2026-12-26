@@ -1232,3 +1232,10 @@ func slow_rusher(name: String, spawn: Vector3, rush: Array, delay: float, boss :
 	d["delay"] = delay
 	d["boss"] = boss
 	return d
+
+## 過關卡的標題：用這一關第一個條件（例如「抵達南天門！」），不寫冰雪島的「企鵝救出來了！」
+func _card_title() -> String:
+	var list := _checklist()
+	if list.is_empty():
+		return "過關！"
+	return String(list[0].text) + "！"

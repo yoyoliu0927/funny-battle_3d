@@ -16,6 +16,7 @@ extends "res://levels/fort/farm_builder.gd"
 ##             引信燒完（或左鍵）就射向準心；射上指揮官高台能撞翻指揮官
 ##   指揮官高台 東北角 (10.5, -9)，比地面高 5 公尺，走不上去，只能被大砲射上去
 
+const Chapter := preload("res://levels/fort/chapter.gd")   # 小關名字（跟選關地圖同一份）
 var FORT_C := Vector2(0.0, -3.0)    # 2-3 往西加寬（_ready 裡依小關設定）
 var FORT_RX := 17.0
 const FORT_RZ := 13.0
@@ -271,7 +272,9 @@ func _ready() -> void:
 		OUTER_YARD = Rect2(oc.x - 5.5, gate_pos.y - 0.8, 11.0, 10.0)   # 上緣蓋過門洞，門口才不會有走不過去的縫
 	farmer_routes = stage_routes(stage)
 	east = stage == 3
-	stage_name = ["教學　偷襲！", "第 1 小關　蹦！飛鴨飛鴨", "第 2 小關　三座炮塔", "第 3 小關　指揮官的院子", "第 4 小關　風"][stage]
+	# 小關編號跟選關地圖一樣從 1 數起（地圖上第 1 關就是教學關 stage_0）；名字也照 chapter.gd，兩邊才不會對不上
+	var titles: Array = Chapter.STAGES.map(func(s): return String(s.title))
+	stage_name = "第 %d 小關　%s" % [stage + 1, titles[stage] if stage < titles.size() else "風"]
 	stage_goal = ["目標：打倒守衛", "目標：打倒兩個農夫（炮塔可以不管）", "目標：拿下三座炮塔（撞倒或佔領）", "目標：打倒指揮官（3 點血），路上的守衛可以避開或打倒", "目標：打倒所有守衛"][stage]
 	for w in STAGES[stage].get("winds", []):
 		var a: Vector2 = w.a

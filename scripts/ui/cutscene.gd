@@ -728,10 +728,10 @@ func _build_ui() -> void:
 	keys.offset_top = 12
 	_layer.add_child(keys)
 	var light := Color(1, 0.97, 0.9, 0.85)
-	_hint_next = UIStyle.key_hint("Enter", "下一句", 14, light)
+	# 評審：開場很長，又看不出可以跳過（原本 14 號字、半透明）。字放大、不透明
+	_hint_next = UIStyle.key_hint("Enter", "下一句", 20, light)
 	keys.add_child(_hint_next)
-	var esc := UIStyle.key_hint("Esc", _skip_text(), 14, light)
-	esc.modulate.a = 0.75
+	var esc := UIStyle.key_hint("Esc", _skip_text(), 20, Color(1, 0.97, 0.9))
 	keys.add_child(esc)
 	# 對話框＝筆記紙
 	_dlg = PanelContainer.new()

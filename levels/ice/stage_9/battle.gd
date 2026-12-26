@@ -46,6 +46,9 @@ func _level_hints() -> Array:
 	]
 
 func _defeat_tip() -> String:
+	# 什麼都沒放就按了 Enter（攤位上常見、自動示範也會這樣）：先教「放在紅線上」，不是「換一段」（評審第 4 輪）
+	if casts.is_empty():
+		return "先把香蕉皮丟到紅線上，再按 Enter"
 	return "換紅線的另一段試試"
 
 

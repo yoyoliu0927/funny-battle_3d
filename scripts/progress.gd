@@ -27,6 +27,11 @@ static func _ensure() -> void:
 static func reload() -> void:
 	_loaded = false
 
+## 攤位模式換人（scripts/booth.gd）：記憶體裡當作一關都還沒過（不刪檔）
+static func forget() -> void:
+	_cleared.clear()
+	_loaded = true
+
 static func is_cleared(stage_id: String) -> bool:
 	_ensure()
 	return _cleared.has(stage_id)
