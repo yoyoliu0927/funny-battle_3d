@@ -82,12 +82,45 @@ func _stage1() -> void:
 	# 說明卡的鍵：夜晚還沒介紹之前不列右鍵（技能欄旁邊也還沒有那一格）
 	_check("夜晚介紹之前說明卡不列右鍵", not _has_key(bt._key_rows(), "右鍵") and not bt._night_shown)
 	_check("只有一個神蹟的時候說明卡不列換神蹟的鍵", not _has_key(bt._key_rows(), "1～"))
-	# 準備階段：風、夜晚依序用字幕講完，不用按鍵
+	# 模擬預熱時掛到鏡頭前的霧氣，確認只縮小預熱的副本。
+	var warm := Node3D.new()
+	warm.name = "WebPerfWarm"
+	bt.camera.add_child(warm)
+	var smoke := CPUParticles3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.6, 2.6)
+	smoke.mesh = quad
+	smoke.set_meta(&"warm_key", "P|測試")
+	warm.add_child(smoke)
+	_check("預熱的煙霧不會變成大方塊，原本粒子大小不變", smoke.mesh.size.x < 0.002 and quad.size.is_equal_approx(Vector2(2.6, 2.6)))
+	warm.free()
+	# 準備階段：風、夜晚依序播放，不用按鍵
 	_tick(30)
 	_check("準備階段介紹「風」（字幕）", bt._gift_playing() and bt._gift_row != null and bt._gift_row.visible)
+	if bt._gift_playing():
+		var card = bt._gift_card
+		_check("風的圖示出現在旋轉中的道具卡", card.visible and card.icon.texture == bt.items[0].icon and card.rotation > 0 and card.rotation < TAU)
+		var stamp: float = bt._gift.t
+		_tab(true)
+		_tab(false)
+		_tick(10)
+		_check("自由查看暫時收起介紹，不消耗動畫時間", not card.visible and bt._gift.t == stamp)
+		_tab(true)
+		_tab(false)
+		bt.world.night = true
+		bt._tick_gift(0.5)
+		_check("看右鍵提示時暫停道具介紹", not card.visible and bt._gift.t == stamp)
+		bt.world.night = false
+		_tick()
+		_check("返回後繼續播放卡片", card.visible and bt._gift.t > stamp)
 	if bt._gift_row:
 		var mid: float = bt._gift_row.position.y + bt._gift_row.size.y * 0.5
 		_check("道具介紹不蓋住畫面中間", mid > vs.y * 0.7, "（字幕中心在畫面高度的 %.0f%%）" % (mid / vs.y * 100.0))
+	var start_x: float = bt._gift_card.position.x
+	_tick(155)
+	_check("風的卡片飛入左下角道具欄", bt._gift_card.visible and bt._gift_card.position.x < start_x - 20)
+	_tick(55)
+	_check("第二張卡片顯示夜晚圖示", bt._gift_card.visible and bt._gift_card.icon.texture == bt._night_slot.icon.texture)
 	var t := 0.0
 	while (bt._gift_playing() or not bt._gift_queue.is_empty()) and t < 15.0:
 		_tick()
@@ -304,6 +337,7 @@ func _stage2_gift() -> void:
 	await _load(2)
 	_tick(10)
 	_check("第二小關介紹新的神蹟「雷」", bt._gift_playing() and bt._gift_name != null and bt._gift_name.text == "新的神蹟：雷")
+	_check("雷的卡片有圖示", bt._gift_card != null and bt._gift_card.visible and bt._gift_card.icon.texture == bt.items[0].icon)
 	var ev := InputEventAction.new()
 	ev.action = "battle_start"
 	ev.pressed = true

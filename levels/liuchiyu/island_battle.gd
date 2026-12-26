@@ -500,8 +500,45 @@ func _update_night_guide(held: bool) -> void:
 	_night_guide.bottom = 113.0 if _note_t > 0.0 else 72.0
 	_night_guide.queue_redraw()
 
-var _night_slot: Panel
-var _night_box: StyleBoxFlat
+## 夜晚按鈕和道具介紹共用同一張紙卡，避免圖示和落點大小不一致。
+class ItemCard extends Panel:
+	var frame := StyleBoxFlat.new()
+	var icon: TextureRect
+
+	func _init(tex: Texture2D) -> void:
+		custom_minimum_size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
+		size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pivot_offset = size * 0.5
+		frame.border_color = UIStyle.INK
+		frame.set_border_width_all(3)
+		frame.border_width_bottom = 5
+		frame.bg_color = Color(1.0, 0.973, 0.906)
+		frame.set_corner_radius_all(14)
+		frame.shadow_color = Color(0, 0, 0, 0.28)
+		frame.shadow_size = 5
+		frame.shadow_offset = Vector2(2, 4)
+		add_theme_stylebox_override("panel", frame)
+		var sticker := Panel.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.36, 0.27, 0.2, 0.92)
+		sb.set_corner_radius_all(29)
+		sticker.add_theme_stylebox_override("panel", sb)
+		sticker.size = Vector2(58.0, 58.0)
+		sticker.position = Vector2((NIGHT_SLOT - 58.0) * 0.5, (NIGHT_SLOT - 58.0) * 0.5 + 2.0)
+		sticker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(sticker)
+		icon = TextureRect.new()
+		icon.texture = tex
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.size = Vector2(44.0, 44.0)
+		icon.position = Vector2((NIGHT_SLOT - 44.0) * 0.5, (NIGHT_SLOT - 44.0) * 0.5 + 2.0)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(icon)
+
+var _night_slot: ItemCard
 
 ## 按住滑鼠右鍵的時候是晚上，放開就變回白天（什麼時候都可以按，不用切道具）。
 ## 晚上可以互動的東西會發出極光（見 _tick_glow）。畫面下方道具欄旁邊另外有一格月亮，按著的時候會亮起來
@@ -527,36 +564,8 @@ func _tick_night() -> void:
 		add_child(layer)
 		_night_guide = NightGuide.new()
 		layer.add_child(_night_guide)
-		_night_slot = Panel.new()
-		_night_slot.custom_minimum_size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
-		_night_slot.size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
-		_night_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_night_box = StyleBoxFlat.new()
-		_night_box.bg_color = Color(1.0, 0.973, 0.906)
-		_night_box.set_corner_radius_all(14)
-		_night_box.shadow_color = Color(0, 0, 0, 0.28)
-		_night_box.shadow_size = 5
-		_night_box.shadow_offset = Vector2(2, 4)
-		_night_slot.add_theme_stylebox_override("panel", _night_box)
+		_night_slot = ItemCard.new(NightIcon.new().icon)
 		layer.add_child(_night_slot)
-		var sticker := Panel.new()
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.36, 0.27, 0.2, 0.92)
-		sb.set_corner_radius_all(29)
-		sticker.add_theme_stylebox_override("panel", sb)
-		sticker.size = Vector2(58.0, 58.0)
-		sticker.position = Vector2((NIGHT_SLOT - 58.0) * 0.5, (NIGHT_SLOT - 58.0) * 0.5 + 2.0)
-		sticker.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_night_slot.add_child(sticker)
-		var icon := TextureRect.new()
-		icon.texture = NightIcon.new().icon
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		icon.size = Vector2(44.0, 44.0)
-		icon.position = Vector2((NIGHT_SLOT - 44.0) * 0.5, (NIGHT_SLOT - 44.0) * 0.5 + 2.0)
-		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_night_slot.add_child(icon)
 		# 按鍵：一顆小小的鍵帽貼在卡片底下（跟畫面右下角「H 操作說明」那一排同一種樣子）
 		var key := Label.new()
 		key.text = "按住右鍵"
@@ -586,9 +595,9 @@ func _tick_night() -> void:
 	# 輸了（畫面下半變黑、顯示「家豪被抓去當晚餐了」）的時候技能欄會收起來，這一格也跟著收
 	_night_slot.visible = _hotbar.is_visible_in_tree() and not _leaving and not defeat_shown
 	_night_slot.modulate.a = 1.0 if _night_shown else 0.0        # 還沒介紹到夜晚之前先藏著
-	_night_box.border_color = UIStyle.accent() if held else UIStyle.INK
-	_night_box.set_border_width_all(4 if held else 3)
-	_night_box.border_width_bottom = 6 if held else 5
+	_night_slot.frame.border_color = UIStyle.accent() if held else UIStyle.INK
+	_night_slot.frame.set_border_width_all(4 if held else 3)
+	_night_slot.frame.border_width_bottom = 6 if held else 5
 	_update_night_guide(held)
 
 # ---------------------------------------------------------------- 家豪不踩水（水灘、湖）
@@ -2014,8 +2023,23 @@ func _tick_music(dt: float) -> void:
 	_breeze.volume_linear = _music_mix.x * db_to_linear(-16.0)
 	_festival.volume_linear = _music_mix.y * db_to_linear(-15.0)
 
+## 只處理本關鏡頭前的預熱樣本。朝向鏡頭的粒子及螢幕特效會忽略父節點縮放，
+## 所以直接縮小樣本的四邊形，保留材質預熱，場上的水霧、煙和星光不受影響。
+func _watch_warm_group(group: Node) -> void:
+	if group.name in [&"WebPerfWarm", &"WebPerfWarmLit"]:
+		group.child_entered_tree.connect(_shrink_warm_quad)
+
+func _shrink_warm_quad(sample: Node) -> void:
+	if not sample.has_meta(&"warm_key") or not (sample is CPUParticles3D or sample is MeshInstance3D):
+		return
+	if sample.mesh is QuadMesh:
+		var quad := sample.mesh.duplicate() as QuadMesh
+		quad.size *= 0.0005
+		sample.mesh = quad
+
 func _level_setup() -> void:
 	super()
+	camera.child_entered_tree.connect(_watch_warm_group)
 	_setup_music()
 	if bird:
 		bird.max_hp = BIRD_HEARTS * HEART_HP
@@ -2046,6 +2070,9 @@ func _level_setup() -> void:
 	if _gift_id != "":
 		Engine.remove_meta("liuchiyu_new_item")
 		_gift_queue.append(_gift_id)
+	elif _stage_no() == 2:
+		# 從選關地圖直接進北岸，也要介紹雷。
+		_gift_queue.append("thunder")
 	# 第一小關一開始：先介紹「風」，再介紹「夜晚」。只在第一次進來的時候演，重來不再演
 	if _stage_no() == 1 and not Engine.get_meta("liuchiyu_intro_gifts", false):
 		Engine.set_meta("liuchiyu_intro_gifts", true)
@@ -2329,14 +2356,13 @@ func _tick_zaps(dt: float) -> void:
 
 # ---------------------------------------------------------------- 介紹道具（第一小關：風、夜晚；第二小關多了「雷」）
 
-## 這個大關是即時的（開打之前就能飛、開打之後農夫一直在走），所以介紹道具不能把畫面停住、也不能要人按鍵：
-## 畫面下方浮一行字幕（左邊道具的小圖示，旁邊名字和一句用法），停幾秒自己換下一個，最後淡掉。
+## 小卡在畫面下方轉一圈，旁邊顯示名稱和用法，最後飛進技能欄。
 ## 不蓋住畫面中間（準心在那裡）、不把背景變暗、不藏技能欄；Enter 照常是開打。
 ## （以前是畫面正中央一張大卡片轉一圈、背景變暗，按 Enter 才跳過，新手以為遊戲當掉了）
 const GIFT_LINE := 3.4           # 一行字幕停幾秒
 const GIFT_FADE := 0.3           # 淡入、淡出各幾秒
 const GIFT_GAP := 0.25           # 兩行之間空多久
-const GIFT_ICON := 40.0          # 字幕左邊的道具圖示多大
+const GIFT_FLY := 0.55           # 卡片飛回技能欄的時間
 const GIFT_ABOVE := 36.0         # 字幕在「提示字」那一行上面多高（提示字出現的時候兩行不會疊在一起）
 
 var _gift_id := ""               # 這一小關一進來要介紹的新道具（上一小關離開時交代的）
@@ -2349,7 +2375,7 @@ var _gift_plain := 0             # 接下來幾行只寫道具的名字（一開
 var _gift := {}                  # 正在講的那一行：{t: 講了幾秒, i: 第幾個道具（-1 = 夜晚）}
 var _gift_wait := 0.0            # 下一行還要等多久
 var _gift_row: HBoxContainer     # 字幕（第一次用的時候建，之後重複用）
-var _gift_icon: TextureRect
+var _gift_card: ItemCard
 var _gift_name: Label
 var _gift_desc: Label
 
@@ -2366,13 +2392,9 @@ func _build_gift_row() -> void:
 	_gift_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_gift_row.visible = false
 	layer.add_child(_gift_row)
-	_gift_icon = TextureRect.new()
-	_gift_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_gift_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_gift_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_gift_icon.custom_minimum_size = Vector2(GIFT_ICON, GIFT_ICON)
-	_gift_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_gift_row.add_child(_gift_icon)
+	_gift_card = ItemCard.new(null)
+	_gift_card.visible = false
+	layer.add_child(_gift_card)
 	_gift_name = Label.new()
 	_gift_name.label_settings = UIStyle.ls(26, Color("f6c445"), 8, Color(0.08, 0.08, 0.08))
 	_gift_name.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2396,7 +2418,8 @@ func _start_gift(i: int) -> void:
 	else:
 		_gift_name.text = "新的神蹟：%s" % gift_name
 	_gift_desc.text = NIGHT_HINT if night else _item_hint(i)
-	_gift_icon.texture = NightIcon.new().icon if night else (items[i].icon_tex if items[i].icon_tex != null else items[i].icon)
+	_gift_card.frame.border_color = UIStyle.INK if night else UIStyle.accent()
+	_gift_card.icon.texture = _night_slot.icon.texture if night else (items[i].icon_tex if items[i].icon_tex != null else items[i].icon)
 	_gift_row.reset_size()
 	if night:
 		_night_shown = true
@@ -2411,8 +2434,27 @@ func _start_gift(i: int) -> void:
 func _night_ok() -> bool:
 	return phase == Phase.PREPARE or (_won() and not defeat_shown)
 
-## 每一畫面：講完一行換下一行；夜晚那一格在講到它的時候跳一下
+func _animate_gift(t: float) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var i: int = _gift.i
+	var fly := smoothstep(GIFT_LINE - GIFT_FLY, GIFT_LINE, t)
+	var pop := smoothstep(0.0, GIFT_FADE, t)
+	var spin := smoothstep(0.08, 0.78, t)
+	var center := Vector2((vs.x - _gift_row.size.x) * 0.5, vs.y - NOTE_BOTTOM - GIFT_ABOVE - 33.0)
+	var home := _night_slot.position if i < 0 else _hotbar.global_position + Vector2(7.0 + i * Hotbar.S, 0.0 if i == selected else 7.0)
+	_gift_row.position = center + Vector2(68.0, -_gift_row.size.y * 0.5)
+	_gift_row.modulate.a = pop * (1.0 - smoothstep(0.0, 0.45, fly))
+	_gift_card.rotation = TAU * spin
+	_gift_card.scale = Vector2.ONE * lerpf(1.45 * pop + 0.16 * sin(pop * PI), 1.0, fly)
+	_gift_card.position = (center - _gift_card.pivot_offset).lerp(home, fly) - Vector2(0, 54.0 * sin(fly * PI))
+
+## 自由查看或按住右鍵時，暫停介紹，回到俯視後接著播放。
 func _tick_gift(dt: float) -> void:
+	if _exploring or world.night or defeat_shown or _leaving:
+		if _gift_row:
+			_gift_row.visible = false
+			_gift_card.visible = false
+		return
 	if _gift.is_empty():
 		if _gift_wait > 0.0:
 			_gift_wait -= dt
@@ -2432,19 +2474,13 @@ func _tick_gift(dt: float) -> void:
 				return
 		return
 	_gift.t += dt
-	var t: float = _gift.t
-	var vs := get_viewport().get_visible_rect().size
-	_gift_row.visible = not _exploring and not world.night and not defeat_shown and not _leaving
-	_gift_row.position = Vector2((vs.x - _gift_row.size.x) * 0.5, vs.y - NOTE_BOTTOM - GIFT_ABOVE - _gift_row.size.y)
-	_gift_row.modulate.a = clampf(t / GIFT_FADE, 0.0, 1.0) * clampf((GIFT_LINE - t) / GIFT_FADE, 0.0, 1.0)
-	if int(_gift.i) < 0 and _night_slot:
-		_night_slot.pivot_offset = _night_slot.size * 0.5
-		_night_slot.scale = Vector2.ONE * (1.0 + 0.18 * absf(sin(t * 5.0)) * clampf((GIFT_LINE - t) / 1.0, 0.0, 1.0))
-	if t >= GIFT_LINE:
+	_gift_row.visible = true
+	_gift_card.visible = true
+	_animate_gift(_gift.t)
+	if _gift.t >= GIFT_LINE:
 		_gift = {}
 		_gift_row.visible = false
-		if _night_slot:
-			_night_slot.scale = Vector2.ONE
+		_gift_card.visible = false
 		_gift_wait = GIFT_GAP
 		if _gift_queue.is_empty():
 			_hint_sel = -1              # 都介紹完了，底下那行道具說明再浮出來一次
