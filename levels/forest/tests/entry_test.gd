@@ -113,6 +113,21 @@ func _ring() -> void:
 		_ok("放在圈外：不算做到，提醒按 R", g.i == i0 and g._miss >= 0.0 and g._shown == "miss")
 	bt.reset()
 	await _wait(0.2)
+	# 跟玩家一樣：鏡頭對著圈邊、按左鍵
+	bt.player.global_position = c + Vector3(0, 9, 7)
+	bt.select_skill(g._item_no(String(s.item)))
+	var edge: Vector3 = bt.world.ray_ground(c + Vector3(r * 0.8, 6, 0), Vector3.DOWN, 40.0)
+	var d: Vector3 = edge - bt.camera.global_position
+	bt.player.rotation = Vector3(0, atan2(-d.x, -d.z), 0)
+	bt.player.get_node("Head").rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+	var n0: int = g._used(String(s.item)).size()
+	if bt.try_cast():
+		var used: Array = g._used(String(s.item))
+		_ok("鏡頭對著圈邊按左鍵：放在正中間", used.size() > n0 and g._flat(used.back().pos, c) < 0.05)
+	else:
+		_ok("鏡頭對著圈邊按左鍵：放在正中間", false, "放不下去")
+	bt.reset()
+	await _wait(0.2)
 	if bt.cast(bt.selected, g.snap(c + Vector3(0, 0, r * 0.9))):
 		await _wait(1.2)
 		_ok("放在圈裡：往下一步", g.i > i0 or not bt.tut_on())

@@ -37,9 +37,10 @@ func holding() -> bool:
 	return not _open
 
 ## 按了別的鍵、點了滑鼠＝人已經在玩了：不用再擋
+## 用空白鍵、滑鼠跳過進場鏡頭也算；用 Enter 跳過的不算（可能會連按）
 ## （接視窗的訊號：教學按 X 之類的鍵會先被別人吃掉，_input 收不到）
 func _on_input(e: InputEvent) -> void:
-	if _open or _in_intro() or not e.is_pressed() or e.is_echo():
+	if _open or not e.is_pressed() or e.is_echo():
 		return
 	if e is InputEventMouseButton or (e is InputEventKey and not e.keycode in [KEY_ENTER, KEY_KP_ENTER]):
 		_open = true
@@ -74,11 +75,19 @@ func _mouse_lost() -> bool:
 	var pl = bt.get("player")
 	if pl == null or pl.get("looking") != true:
 		return false
-	if int(bt.get("phase")) == 2 or bt.get("defeat_shown") == true or bt.get("_demo_playing") == true or _in_intro():
+	# 打贏之後還有事要用滑鼠做（霧山 1 吹倒枯樹）：照樣提示
+	var todo: bool = bt.has_method("_todo_after_win") and bt._todo_after_win() != ""
+	if (int(bt.get("phase")) == 2 and not todo) or bt.get("defeat_shown") == true or bt.get("_demo_playing") == true or _in_intro():
 		return false
 	var v = bt.get("view")              # 俯看全場時游標本來就放開
 	if v != null and (v.get("overview") == true or v.get("busy") == true):
 		return false
+	var top = bt.get("_top_cam")        # 冰雪、丹穴按住 Tab 的正上方鏡頭
+	if top != null and top.current:
+		return false
+	var booth = bt.get_node_or_null("Booth")
+	if booth != null and booth.get("_attract") == true:
+		return false                    # 攤位自動示範：畫面上已經有「按任意鍵開始」
 	for n in ["help_popup", "_tut"]:    # 說明卡開著
 		var p = bt.get(n)
 		if p != null and p.has_method("is_open") and p.is_open():

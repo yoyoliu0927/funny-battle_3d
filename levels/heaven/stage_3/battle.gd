@@ -143,7 +143,7 @@ func _peel_on(who: String, seg := -1) -> bool:
 	for f in enemies:
 		if f.name == who:
 			for c in casts:
-				if String(c.id) == "banana" and _route_dist(f, c.pos, seg) < ON_ROUTE:
+				if String(c.id) == "banana" and _route_dist(f, c.pos, seg) < PEEL_ON_LINE:
 					return true
 	return false
 

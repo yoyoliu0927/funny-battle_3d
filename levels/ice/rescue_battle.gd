@@ -1562,8 +1562,8 @@ func _show_defeat() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if phase == Phase.ENDED and outcome == "win" and event.is_action_pressed("battle_start"):
+		get_viewport().set_input_as_handled()   # 先標記：換場景之後這個節點就不在樹上了
 		_go_next()
-		get_viewport().set_input_as_handled()
 		return
 	super(event)
 
@@ -2768,12 +2768,32 @@ func _update_intents() -> void:
 			l.text = f.name
 			l.position = top_pos(f) + Vector3(0, 0.75, 0)
 
-## 一片香蕉皮放在 p，誰會踩到、會滑去哪（只預告到第一次撞到東西）
+const TURN_R := 0.25           # 工人離轉折點這麼近就轉向下一點（見 "rush"），所以會切過轉角
+
+## p 離工人「實際走的路」多遠：跟紅線一樣，只是每個轉角提早 TURN_R 就轉彎
+func _walk_dist(pts: Array, p: Vector3) -> float:
+	var best := INF
+	var prev: Vector3 = pts[0]
+	for i in range(1, pts.size()):
+		var to: Vector3 = pts[i]
+		var d := flat_dist(prev, to)
+		if i < pts.size() - 1:
+			to = prev.lerp(to, maxf(d - TURN_R, 0.0) / maxf(d, 0.001))
+		var ab := Vector2(to.x - prev.x, to.z - prev.z)
+		var t := clampf(Vector2(p.x - prev.x, p.z - prev.z).dot(ab) / maxf(ab.length_squared(), 0.000001), 0.0, 1.0)
+		best = minf(best, flat_dist(prev.lerp(to, t), p))
+		prev = to
+	return best
+
+## 一片香蕉皮放在 p，誰會踩到、會滑去哪（只預告到第一次撞到東西）。
+## 每一筆的 works＝真的踩得到、而且會滑出去；準心只有 works 才給綠圈
 func peel_outcome(p: Vector3, skip = null) -> Array:
 	var out: Array = []
 	for f in enemies:
 		if not f.alive() or f.state in ["kslide", "slip", "stunned"]:
 			continue
+		if f.get_meta("boss", false):
+			continue                     # 丹穴山海的大老闆穿金釘鞋，踩到也不會滑
 		var er := effective_route(f, skip) if f.state != "chase" else {"main": _chase_line(f), "ghost": []}
 		# 檢查的線段：還會走的紅線＋撞停之後的新紅線（不檢查他滑過去的那一段）
 		var segs: Array = []
@@ -2797,7 +2817,7 @@ func peel_outcome(p: Vector3, skip = null) -> Array:
 				continue
 			var dir := Vector3(ab.x, 0, ab.y) / l
 			if not world.on_ice(p.x, p.z):
-				out.append({"pts": [], "end": p, "text": "雪地", "color": Color(0.9, 0.9, 0.9)})
+				out.append({"pts": [], "end": p, "text": "雪地", "color": Color(0.9, 0.9, 0.9), "works": false})
 			else:
 				var start_p: Vector3 = ground(q - dir * minf(PEEL_STEP, flat_dist(a, q)))
 				if on_ghost:
@@ -2805,7 +2825,7 @@ func peel_outcome(p: Vector3, skip = null) -> Array:
 					var t_at: float = float(er.get("t0", 0.0)) + flat_dist(a, start_p) / RUSH_SPEED
 					var bp: Vector3 = _bird_route_at(t_at)[0]
 					if flat_dist(bp, start_p) < CATCH + 0.25:
-						out.append({"pts": [], "end": p, "text": "太晚", "color": Color(1.0, 0.4, 0.3)})
+						out.append({"pts": [], "end": p, "text": "太晚", "color": Color(1.0, 0.4, 0.3), "works": false})
 						break
 				var knock: int = er.get("knock", -1) if on_ghost else -1
 				var keep_r := 0.0
@@ -2841,6 +2861,8 @@ func peel_outcome(p: Vector3, skip = null) -> Array:
 					else:
 						r.text = "停"
 						r.color = Color(0.9, 0.9, 0.9)
+					# 踩到的那一刻腳還在雪地上：只會跌一下，不會滑
+					r["works"] = world.on_ice(start_p.x, start_p.z) and _walk_dist(gh if on_ghost else m, p) <= ON_ROUTE
 					out.append(r)
 			break
 	return out
@@ -2854,7 +2876,7 @@ func _update_slide_preview() -> void:
 		and not items.is_empty() and items[selected].id == "banana" and charges[selected] != 0
 	if aiming:
 		results = _tier(peel_outcome(aim_point))
-	_aim_on_route = results.any(func(r): return String(r.text) != "雪地")   # 丟在雪上沒用：不要給綠圈
+	_aim_on_route = results.any(func(r): return r.get("works", true))   # 丟了也沒用的地方不給綠圈
 	_aim_results = results
 	_aim_ends.clear()
 	_draw_slides(im, results, Color(1, 1, 1, 1), 0.1, Color(0.2, 0.14, 0.1, 0.95), true)

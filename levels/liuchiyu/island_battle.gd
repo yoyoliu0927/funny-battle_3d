@@ -1852,14 +1852,14 @@ func _tick_next_slip() -> void:
 		return
 	if _next_slip == null:
 		var layer := CanvasLayer.new()
-		layer.layer = 20
+		layer.layer = 19               # 說明卡（20）打開時蓋在它底下
 		add_child(layer)
 		_next_slip = PanelContainer.new()
 		UIStyle.slip(_next_slip, Vector2(24, 12))
 		_next_slip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_next_slip.add_child(UIStyle.mouse_hint("left", t, 27))
 		layer.add_child(_next_slip)
-	_next_slip.visible = not get_tree().paused
+	_next_slip.visible = true
 	_next_slip.reset_size()
 	var vs := get_viewport().get_visible_rect().size
 	_next_slip.position = Vector2((vs.x - _next_slip.size.x) * 0.5, vs.y - 30.0 - _next_slip.size.y)
