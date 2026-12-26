@@ -39,7 +39,7 @@ extends Node3D
 ##       V 開關聲音、B 直接進商店；滑鼠點站點／島牌也可以。
 ## 從關卡或商店回來時，家豪站回原本那一格（剛過關就站到下一關）。
 ## 音效：全部用程式即時合成（不用音效檔，跟冰雪島關卡同一種做法），音色統一用音樂盒／木琴那種圓圓的鈴聲。
-##       背景音樂是音檔：主島、世界地圖、主題島都放 Porch Swing Days（見 _tick_bgm），標題畫面另外放 first_light_particles。
+##       背景音樂是音檔：主島、世界地圖、主題島預設放《六十六號的晚風》，選單可以切換成 Porch Swing Days（見 _tick_bgm），標題畫面另外放 first_light_particles。
 ##       右上角的喇叭按鈕（或按 V）開關聲音；關掉的是整個遊戲的聲音（Master），設定存在 user://settings.cfg，下次開遊戲還記得。
 ## 選單：按 P 打開（畫面上沒有按鈕），跟戰局的暫停選單同一個（scripts/ui/pause_menu.gd）：
 ##       繼續、時間、聲音、切換主題曲、畫質（預設「自動」照電腦效能調；也可以選高／中／低，規則在 scripts/web_perf.gd）、操作說明，網頁版多一列全螢幕。
@@ -640,8 +640,8 @@ func _title_music_tick(dt: float) -> void:
 		return
 	_bgm_in_db = -40.0               # 背景音樂從 -40 dB 開始，兩秒內變回正常音量
 
-## 選關地圖的背景音樂：Kevin MacLeod〈Porch Swing Days - faster〉（CC BY 4.0，出處見 assets/audio/CREDITS.txt），
-## 匯入時設成循環。主島農莊、世界地圖、主題島都放這首（按 M、換島都不換歌）；關卡裡是各大關自己的音樂，不歸這裡管。
+## 選關地圖的背景音樂：預設《六十六號的晚風》，選單可以切換成 Kevin MacLeod〈Porch Swing Days - faster〉（出處見 assets/audio/CREDITS.txt），
+## 匯入時設成循環。主島農莊、世界地圖、主題島都放同一首（按 M、換島都不換歌）；關卡裡是各大關自己的音樂，不歸這裡管。
 ## 換場景（商店、手帳、關卡）回來，從上次放到的地方接著放。主島 DJ 台表演時先關掉，DJ 結束再慢慢回來。
 ## 網頁版用預設的 sample 播放（瀏覽器自己放，遊戲卡住也不會斷音），但第一次播之前要把整首歌解碼成 PCM 交給瀏覽器，
 ## 所以在開遊戲的載入畫面後面先做好（_select_theme 的 register_stream_as_sample）。

@@ -35,8 +35,8 @@ signal closed
 signal picked(id: String)
 signal theme_changed
 
-# 只在這次遊戲中保留選曲，重新啟動時從原曲開始。
-static var theme_index := 0
+# 預設放《六十六號的晚風》。選曲只在這次遊戲中保留，重新啟動時回到預設。
+static var theme_index := 1
 const THEME_NAMES := ["原版", "六十六號的晚風"]
 
 ## 主島（選關畫面）按 P 打開的選單：沒有重來、回地圖，多一列「時間」（選了會關掉選單、打開時間面板）
