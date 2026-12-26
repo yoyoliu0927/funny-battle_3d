@@ -702,7 +702,7 @@ func _build_extra() -> void:
 const SIGN_NAMES := ["南岸", "北岸", "高原"]
 const SignStyle := preload("res://scripts/ui/ui_style.gd")      # 只借共用的字型（粉圓體）
 const SIGN_H := 22.0               # 字浮在那一小關的空地中間、離地多高
-const SIGN_BIG := 2.8              # 玩家現在所在的那一關：字有多高（公尺）
+const SIGN_BIG := 1.9              # 玩家現在所在的那一關：字有多高（公尺）
 const SIGN_SMALL := 1.8            # 別的關：字比較小
 var _signs: Array = []             # [{root, glow, here, y, front, back}]
 const SIGN_DAY := Color(0.47, 0.31, 0.19)          # 白天的字：咖啡色（不要太深，太深在畫面上很重）
@@ -764,7 +764,8 @@ func _build_signs() -> void:
 		var size: float = SIGN_BIG if here else SIGN_SMALL
 		var root := Node3D.new()
 		root.name = "Sign%d" % (k + 1)
-		var y: float = _land_h(c.x, c.y) + SIGN_H
+		# 固定俯視下南岸的字原本會切到畫面上緣。
+		var y: float = _land_h(c.x, c.y) + (21.0 if here and k == 0 else SIGN_H)
 		root.position = Vector3(c.x, y, c.y)
 		add_child(root)
 		var tm := TextMesh.new()

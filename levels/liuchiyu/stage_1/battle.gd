@@ -22,12 +22,9 @@ const MILL_GUST := 8.0                  # 風要吹在離風車多近才算
 const MILL_NEED := 3.0                  # 轉到這個速度，葉片就飛出去
 const MILL_RATE := 1.1                  # 按住吹的時候每秒快多少（大約吹三秒就飛出去）
 const MILL_DECAY := 0.35                # 沒在吹的時候每秒慢多少
-const BOLT_DELAY := 3.0                 # 農夫都倒下之後，過多久雷劈在枯樹上（這之前鏡頭已經先飛過去、停了一下）
-const CLOSEUP_LEAD := 2.4               # 打雷前多久鏡頭就開始飛去看枯樹（飛到之後還會停一下才打雷）
-const CLOSEUP_FLY := 1.1                # 鏡頭飛過去要幾秒
-const CLOSEUP_HOLD := 3.2               # 雷劈下來之後，特寫再停多久才把鏡頭還給玩家（這段時間底下有一行提示）
-const BOLT_HINT := "枯樹被雷劈開了……好像可以用風把它吹倒？"
-const BOLT_HINT_TIME := 6.0             # 提示停幾秒（特寫結束、鏡頭還給玩家之後還會再留一下）
+const BOLT_DELAY := 3.0
+const BOLT_HINT := "按住河邊被雷劈開的枯樹，往畫面上方拖曳搭橋"
+const BOLT_HINT_TIME := 6.0
 const WHEEL_FLY := 9.0                  # 葉片飛出去多遠（風車在盆地邊上，要飛進盆地裡）
 const WHEEL_TIME := 1.1                 # 飛幾秒落地
 const WHEEL_CRUSH := 5.0                # 落地時砸到多大一圈（葉片很大）
@@ -48,10 +45,6 @@ var _mill_gone := false                 # 葉片已經飛出去了
 var _mill_blown := false                # 這一步有沒有被風吹到
 var _bolt_t := -1.0                     # 過關之後倒數，到了就打雷劈枯樹（< 0 = 還沒開始數／已經劈過）
 var _bolt_done := false
-var _closeup := false                   # 現在鏡頭是不是被拿去拍枯樹的特寫
-var _closeup_t := 0.0
-var _cam_back := Transform3D.IDENTITY   # 特寫結束要把玩家放回哪裡
-var _head_back := 0.0
 var _wheel_t := -1.0                    # 葉片還有幾秒落地（< 0 = 沒在飛）
 var _wheel_land := Vector3.ZERO
 
@@ -79,10 +72,10 @@ func _join_at() -> Dictionary:
 
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
-	return ["按住左鍵吹風：風不能直接吹人，要吹沙地、吹滾石、吹風車。"]
+	return ["按住沙地、滾石或風車，往想吹的方向拖曳。"]
 
 func _prepare_hint() -> String:
-	return "準備中：開打後按住左鍵吹風——吹沙地（沙子會飛向下風處的人）、吹滾石、吹風車　按 Enter 開始"
+	return "準備中：開打後按住沙地、滾石或風車，往想吹的方向拖曳　按 Enter 開始"
 
 func _win_line() -> String:
 	return "把河邊的枯樹吹倒當橋。"
@@ -143,7 +136,6 @@ func _reset_gadgets() -> void:
 	_mill_blown = false
 	_bolt_t = -1.0
 	_bolt_done = false
-	_end_closeup()
 	_wheel_t = -1.0
 	if world.has_method("windmill_reset"):
 		world.windmill_reset()
@@ -199,8 +191,6 @@ func _level_step_ended(dt: float) -> void:
 			if _bolt_t < 0.0:
 				_bolt_t = BOLT_DELAY
 			_bolt_t -= dt
-			if not _closeup and _bolt_t <= CLOSEUP_LEAD:
-				_begin_closeup()
 			if _bolt_t <= 0.0:
 				_bolt_done = true
 				var tp: Vector3 = world.dead_tree_pos()
@@ -208,12 +198,7 @@ func _level_step_ended(dt: float) -> void:
 				world.lightning_strike(tp)
 				log_event("一道雷劈在枯樹上")
 				pop_word("劈啪！", tp, 7.0)
-				_closeup_t = CLOSEUP_HOLD
 				_show_bolt_hint()
-		elif _closeup:
-			_closeup_t -= dt
-			if _closeup_t <= 0.0:
-				_end_closeup()
 
 func _step_gadgets(dt: float) -> void:
 	# 滾石：下坡越滾越快，上坡慢下來，到對面的平台就停住
@@ -308,7 +293,7 @@ func _update_highlights_aim() -> void:
 	var can: bool = not _leaving and selected >= 0 and selected < items.size() and items[selected].id == "wind"
 	world.set_highlight(_rock, can and not _rock_rolling and Vector2(p.x, p.z).distance_to(_rock_pos) <= ROCK_GUST)
 	world.set_highlight(world.windmill_node(), can and not _mill_gone and flat_dist(p, world.windmill_pos()) <= MILL_GUST)
-	world.set_highlight(world.dead_tree_node(), can and not _closeup and world.tree_in_reach(p))
+	world.set_highlight(world.dead_tree_node(), can and world.tree_in_reach(p))
 
 ## 晚上會閃藍綠色的光的東西：還能互動的才閃
 func _glow_nodes() -> Array:
@@ -327,7 +312,7 @@ func _aim_on_interactive() -> bool:
 	var p := _aim_p()
 	return (not _rock_rolling and Vector2(p.x, p.z).distance_to(_rock_pos) <= ROCK_GUST) \
 		or (not _mill_gone and flat_dist(p, world.windmill_pos()) <= MILL_GUST) \
-		or (not _closeup and world.tree_in_reach(p))
+		or (world.tree_in_reach(p))
 
 ## 可以用風吹的三樣東西（準心指在它們身上就算指到）
 func _aim_targets() -> Array:
@@ -336,56 +321,12 @@ func _aim_targets() -> Array:
 		out.append({"pos": Vector3(_rock_pos.x, world.height_at(_rock_pos.x, _rock_pos.y), _rock_pos.y), "h": ROCK_R * 2.0, "r": ROCK_R + 0.6})
 	if not _mill_gone:
 		out.append({"pos": world.windmill_pos(), "h": 15.0, "r": 4.0})
-	if world.tree_struck() and not world.bridge_ready() and not _closeup:
+	if world.tree_struck() and not world.bridge_ready():
 		out.append({"pos": world.dead_tree_pos(), "h": 11.0, "r": 2.6})
 	return out
 
-# ---------------------------------------------------------------- 雷劈枯樹的特寫
-
-## 把鏡頭借走，擺到枯樹斜前方看著它（玩家這段時間不能動）；結束再放回原本的位置
-func _begin_closeup() -> void:
-	if _closeup or player == null:
-		return
-	_closeup = true
-	_closeup_fly = 0.0
-	_cam_back = player.global_transform
-	var head := player.get_node_or_null("Head") as Node3D
-	_head_back = head.rotation.x if head else 0.0
-
-func _end_closeup() -> void:
-	if not _closeup:
-		return
-	_closeup = false
-	if player:
-		player.global_transform = _cam_back
-		var head := player.get_node_or_null("Head") as Node3D
-		if head:
-			head.rotation.x = _head_back
-		player.set("velocity", Vector3.ZERO)
-
-var _closeup_fly := 0.0        # 鏡頭飛去枯樹已經飛了幾秒
-
-## 雷劈下來之後，技能欄上面浮一行小字提示（用的是道具說明那一行字，過幾秒自己淡掉）
 func _show_bolt_hint() -> void:
 	if _hint_label == null:
 		return
 	_hint_label.text = BOLT_HINT
 	_hint_t = BOLT_HINT_TIME
-
-func _process(dt: float) -> void:
-	super(dt)
-	if _closeup and player:
-		var tp: Vector3 = world.dead_tree_pos()
-		var from := tp + Vector3(7.5, 5.0, 9.0)
-		var at := tp + Vector3(0.0, 4.5, 0.0)
-		var d := at - from
-		var head := player.get_node_or_null("Head") as Node3D
-		# 鏡頭從玩家原本的位置平順地飛過去（慢慢起步、慢慢停下），不是一下子跳過去
-		_closeup_fly = minf(_closeup_fly + dt, CLOSEUP_FLY)
-		var k := smoothstep(0.0, 1.0, _closeup_fly / CLOSEUP_FLY)
-		player.global_position = _cam_back.origin.lerp(from - Vector3(0.0, 1.65, 0.0), k)
-		player.rotation = Vector3(0.0, lerp_angle(_cam_back.basis.get_euler().y, atan2(-d.x, -d.z), k), 0.0)
-		player.set("velocity", Vector3.ZERO)
-		if head:
-			head.rotation.x = lerp_angle(_head_back, atan2(d.y, Vector2(d.x, d.z).length()), k)
-

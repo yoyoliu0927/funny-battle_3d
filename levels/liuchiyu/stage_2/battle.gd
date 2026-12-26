@@ -185,17 +185,17 @@ func nearest_enemy(from: Vector3) -> Fighter:
 
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
-	return ["用雷劈開枯樹，再按住風把它吹倒壓人。石階前的守門員要用崖壁上那棵樹砸。"]
+	return ["用雷劈開枯樹，再選風，從樹幹往外拖曳，把樹吹倒壓人。石階前的守門員要用崖壁上那棵樹砸。"]
 
 func _prepare_hint() -> String:
-	return "準備中：開打後 雷劈開枯樹 → 按住風吹倒壓人；敵人踩進水灘就用雷劈　按 Enter 開始"
+	return "準備中：開打後 雷劈開枯樹 → 從樹幹往農夫拖曳吹風；敵人踩進水灘就用雷劈　按 Enter 開始"
 
 func _win_line() -> String:
 	return "往石階上面的高原走。"
 
 ## 輸了的時候的提示：這一關的兩招（倒樹壓人、劈水灘）
 func _defeat_tip() -> String:
-	return "提示：雷先劈開枯樹，再按住風把它吹倒壓在農夫身上；農夫踩進水灘時，用雷劈那一灘。"
+	return "提示：雷先劈開枯樹，再選風，從樹幹往外拖曳，把樹吹倒壓在農夫身上；農夫踩進水灘時，用雷劈那一灘。"
 
 func _next_stage() -> int:
 	return 3
@@ -211,7 +211,7 @@ func _exit_open() -> bool:
 	# 砸在守門員身上的那棵樹（和被砸扁的守門員）消失之後，家豪才往石階走；不然走到一半東西突然不見很怪
 	if _gate.is_empty() or _gate.fall < 0.0:
 		return true
-	return _gate.done and float(_gate.get("gone_t", 0.0)) >= GATE_GONE + GONE_TIME and _gate_cut < 0.0
+	return _gate.done and float(_gate.get("gone_t", 0.0)) >= GATE_GONE + GONE_TIME
 
 ## 星星在外海的礁石上；樹橋搭好了才拿得到
 func _star_ready() -> bool:
@@ -305,8 +305,6 @@ func _reset_trees() -> void:
 	_bridge_down = false
 	_skip_star = false
 	_reset_try()
-	_end_gate_cut()
-	_gate_cut_used = false
 	if not _gate.is_empty():
 		_gate.fall = -1.0
 		_gate.done = false
@@ -552,6 +550,12 @@ func _under(p: Vector3, a: Vector3, d: Vector3) -> bool:
 	var along := rel.dot(d)
 	return along > 0.6 and along < TREE_H and (rel - d * along).length() <= CRUSH_WIDTH
 
+## 水面上方有樹枝經過時，雷仍落在游標下的水灘。
+func _target_under_pointer() -> Variant:
+	if _held_id() == "thunder" and aim_point != null and world.in_pool(2, aim_point.x, aim_point.z):
+		return aim_point
+	return super()
+
 ## 還沒倒的枯樹（準心指在它們身上就算指到）
 func _aim_targets() -> Array:
 	var out: Array = []
@@ -569,7 +573,7 @@ func _aim_on_gate() -> bool:
 	if _gate.is_empty() or _gate.fall >= 0.0 or camera == null:
 		return false
 	var o := camera.global_position
-	var d := -camera.global_basis.z
+	var d := _aim_ray()
 	var root: Vector3 = world.gate_rock_top()
 	var axis: Vector3 = world.gate_tree_fallen_basis(0.0) * Vector3.UP
 	var y := 0.0
@@ -598,7 +602,7 @@ func _aim_on_interactive() -> bool:
 
 ## 準心指著那棵樹的時候，雷就劈在它身上（回傳樹中段底下的位置）；其他情況照舊
 func _aim_p() -> Vector3:
-	if _aim_on_gate():
+	if _held_id() == "thunder" and _aim_on_gate():
 		return world.gate_tree_mid()
 	return super()
 
@@ -632,58 +636,10 @@ func _gone(o: Dictionary, down: bool, delay := GONE_DELAY) -> float:
 	o["gone_t"] = float(o.get("gone_t", 0.0)) + 1.0 / 60.0
 	return clampf(1.0 - (float(o["gone_t"]) - delay) / GONE_TIME, 0.0, 1.0)
 
-# ---------------------------------------------------------------- 樹砸守門員的小特寫
+# ---------------------------------------------------------------- 樹砸守門員的動畫
 
 const GATE_GONE := 1.7         # 崖壁那棵樹砸下來之後過幾秒開始消失（被砸扁的守門員跟著一起不見）
-const GATE_CUT_AT := 0.62      # 樹倒到幾成的時候切特寫（1 = 砸到）
-const GATE_CUT_AFTER := 1.5    # 砸到之後特寫再停幾秒
 const SQUASH_TIME := 0.12      # 守門員被砸扁要幾秒
-
-var _gate_cut := -1.0          # 特寫播了幾秒（< 0 = 沒在播）
-var _gate_cut_used := false    # 這一局已經播過特寫了
-var _gate_hit := -1.0          # 特寫播到第幾秒的時候砸到的
-var _gate_back := Transform3D.IDENTITY
-var _gate_head := 0.0
-
-## 樹快砸到守門員的時候：鏡頭拉到守門員前面，看著他們兩個被砸扁（鏡頭原本的位置先記下來）
-func _start_gate_cut() -> void:
-	if player == null or _gate_cut >= 0.0:
-		return
-	_gate_cut = 0.0
-	_gate_hit = -1.0
-	_gate_back = player.global_transform
-	var head := player.get_node_or_null("Head") as Node3D
-	_gate_head = head.rotation.x if head else 0.0
-	player.set_physics_process(false)
-
-## 特寫結束：鏡頭還給玩家，回到原本的位置
-func _end_gate_cut() -> void:
-	if _gate_cut < 0.0:
-		return
-	_gate_cut = -1.0
-	if player:
-		player.global_transform = _gate_back
-		var head := player.get_node_or_null("Head") as Node3D
-		if head:
-			head.rotation.x = _gate_head
-		player.set("velocity", Vector3.ZERO)
-		player.set_physics_process(true)
-
-## 每一畫面：特寫的鏡頭擺在兩個守門員斜前方、稍微低一點，看著他們
-func _tick_gate_cut() -> void:
-	# 雷劈下去的時候先不切鏡頭；等樹快砸到守門員的那一瞬間才拉特寫
-	if _gate_cut < 0.0 and not _gate_cut_used and not _gate.is_empty() and _gate.fall >= GATE_CUT_AT and not _gate.done:
-		_gate_cut_used = true
-		_start_gate_cut()
-	if _gate_cut < 0.0:
-		return
-	_gate_cut += 1.0 / 60.0
-	if _gate.done and _gate_hit < 0.0:
-		_gate_hit = _gate_cut
-	var mid: Vector3 = ground((world.GATE_GUARDS[0] + world.GATE_GUARDS[1]) * 0.5)
-	_aim_camera(mid + Vector3(4.8, 2.1, 2.2), mid + Vector3(0.0, 0.8, 0.0))
-	if (_gate_hit >= 0.0 and _gate_cut - _gate_hit >= GATE_CUT_AFTER) or _gate_cut > 6.0:
-		_end_gate_cut()
 
 ## 樹的樣子：劈開之後歪一點；倒下去的時候整棵繞著樹根轉 90 度。
 ## 準心指到現在手上的道具用得上的樹（拿雷：還沒劈的；拿風：劈開的），那棵樹會變淺白色。
@@ -714,7 +670,6 @@ func _level_visuals() -> void:
 			elif id == "wind":
 				lit = t.struck and d <= WIND_REACH
 		world.set_highlight(node, lit)
-	_tick_gate_cut()
 	# 守門員被樹砸到：一下子被壓成扁扁的一片（往旁邊攤開），扁著躺一下，再跟樹一起縮小不見
 	for f in enemies:
 		if f.kind == "gate" and f.node:

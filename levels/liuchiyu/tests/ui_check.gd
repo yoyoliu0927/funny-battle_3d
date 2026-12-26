@@ -4,7 +4,7 @@ extends SceneTree
 ## 檢查：
 ##   - 打贏第一小關的那一刻：「過關」那顆星馬上亮、畫面上方跳出「過關！」
 ##   - 道具介紹是畫面下方的字幕：開打之後照樣自己一行一行換完，不用按鍵、戰局照常在跑
-##   - 第三小關豪王登場：特寫自己結束、四句台詞自己換完，不用按 Enter
+##   - 第三小關豪王登場：登場後鏡頭固定、四句台詞自己換完，不用按 Enter
 ##   - 準心指著人變成紅色 ✕；家豪在畫面外面的時候畫面邊上有箭頭
 ##   - 輸了的提示不會講到「飼料」（這個大關沒有飼料）
 ## 全部通過印出 LIUCHIYU UI: ALL PASS，結束代碼是 0。
@@ -52,6 +52,18 @@ func _go() -> void:
 	print("LIUCHIYU UI: %s" % ("ALL PASS" if fails == 0 else "FAILED (%d)" % fails))
 	quit(fails)
 
+func _mouse(at: Vector2, down: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.position = at
+	ev.pressed = down
+	root.push_input(ev, true)
+
+func _move(at: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = at
+	root.push_input(ev, true)
+
 func _stage1() -> void:
 	_clear_meta()
 	await _load(1)
@@ -86,14 +98,31 @@ func _stage1() -> void:
 		if bt._gift_playing() and int(bt._gift.i) < 0:
 			break
 	_check("開打之後夜晚的介紹不會在打架中跳出來", not (bt._gift_playing() and int(bt._gift.i) < 0) and not bt._night_shown, "（看了 %.1f 秒）" % t)
+	# 經過視窗輸入流程，測起點、方向和 R 重來後是否仍為固定俯視。
+	bt.reset()
+	bt.start()
+	var pose: Transform3D = bt.camera.global_transform
+	var rock: Vector3 = bt._aim_targets()[0].pos + Vector3.UP
+	var from: Vector2 = bt.camera.unproject_position(rock)
+	var toward := Vector3(-5, 0, -4)
+	_mouse(from, true)
+	_tick()
+	_check("只按住還沒拖曳不會誤吹", bt._dragging and not bt._rock_rolling)
+	_move(bt.camera.unproject_position(rock + toward))
+	_tick(2)
+	_check("風從滾石起吹，水平方向跟著拖曳", bt._rock_rolling and bt._rock_dir.dot(toward.normalized()) > 0.999 and bt._rock_dir.y == 0)
+	_check("吹風時鏡頭不移動", bt.camera.global_transform.is_equal_approx(pose))
+	bt.reset()
+	_check("重來取消吹風，仍是俯視", not bt._dragging and not bt.player.is_physics_processing() and bt.camera.global_transform.is_equal_approx(pose))
+	_mouse(from, false)
 	# 準心：開打後指著農夫 → 紅色 ✕；指著空地 → 一般的圈
 	bt.reset()
 	bt.start()
 	var f = bt.enemies[0]
-	bt._aim_camera(f.pos + Vector3(0.0, 2.5, 7.0), f.pos + Vector3(0.0, 1.0, 0.0))
+	bt._pointer = bt.camera.unproject_position(f.pos + Vector3.UP)
 	_tick()
 	_check("準心指著農夫變成紅色 ✕", bt._aim_mark != null and bt._aim_mark.blocked)
-	bt._aim_camera(Vector3(0.0, 6.0, 20.0), Vector3(0.0, 0.0, 24.0))
+	bt._pointer = vs * 0.1
 	_tick()
 	_check("準心指著沒有人的地方不是 ✕", bt._aim_mark != null and not bt._aim_mark.blocked)
 	# 家豪在畫面外：鏡頭背對他
@@ -248,9 +277,23 @@ func _stage2_gift() -> void:
 	_tick(10)
 	_check("開打後介紹照樣講完（不停住）", bt._gift_playing() and bt.time > 0.1)
 
+	# 前景枯樹不能搶走後排樹幹及水灘的落雷。
+	for i in bt._trees.size():
+		var trunk: Vector3 = bt._trees[i].pos + Vector3.UP * 3.0
+		_move(bt.camera.unproject_position(trunk))
+		_check("點中第 %d 棵樹幹" % (i + 1), bt.flat_dist(bt._aim_p(), trunk) < 0.1)
+	for pool in bt.world.zone_pools(2):
+		_move(bt.camera.unproject_position(pool.center))
+		_check("點中水灘 %s" % pool.center, bt.flat_dist(bt._aim_p(), pool.center) < 0.1)
+	var wind_slot: Vector2 = bt._hotbar.global_position + Vector2(128, 44)
+	_mouse(wind_slot, true)
+	_mouse(wind_slot, false)
+	_check("點選道具格切換到風，不會誤放雷", bt._held_id() == "wind" and bt.casts.is_empty())
+
 func _stage3() -> void:
 	_clear_meta()
 	await _load(3)
+	var pose: Transform3D = bt.camera.global_transform
 	bt.start()
 	for e in bt.enemies:
 		if e.kind != "knight":
@@ -279,7 +322,8 @@ func _stage3() -> void:
 		last = knight.pos
 		if bt._boss_line >= bt.BOSS_LINES.size() and not bt._boss_talking():
 			break
-	_check("豪王登場的特寫自己結束", cut_end >= 0.0 and cut_end <= bt.BOSS_CUT_TIME + 0.2, "（%.1f 秒）" % cut_end)
+	_check("豪王登場後保持俯視", pose.is_equal_approx(bt.camera.global_transform))
+	_check("豪王登場緩衝時間結束", cut_end >= 0.0 and cut_end <= bt.BOSS_CUT_TIME + 0.2, "（%.1f 秒）" % cut_end)
 	_check("四句台詞不用按 Enter 自己說完", bt._boss_line >= bt.BOSS_LINES.size() and not bt._boss_talking(), "（%.1f 秒）" % (t - landed_t))
 	_check("台詞還在說的時候戰局照常在跑（豪王會走過來）", moved > 1.0, "（走了 %.1f 公尺）" % moved)
 	# 豪王的臉：對話框、右上角敵人欄都是頭盔騎士（不是草帽農夫、不是共用的高帽老闆）

@@ -72,8 +72,6 @@ var _boss_phase := false                 # 已經打到騎士這一段了：輸�
 var _plane: Node3D
 var _boss_cut := -1.0                    # 騎士登場的特寫播了幾秒（< 0 = 沒在播）
 var _boss_line := 0                      # 下一句要說第幾句（說完 = BOSS_LINES.size()）
-var _boss_back := Transform3D.IDENTITY
-var _boss_head := 0.0
 var _boss_line_t := -1.0                 # 這一句已經出現幾秒了（< 0 = 沒在說話）
 var _kn_cd := 0.0                        # 騎士還要等多久才能再打
 var _bird_mode := 0                      # 家豪對騎士：0 衝過去啄、1 被打飛、2 逃開
@@ -183,7 +181,7 @@ func _knight() -> Fighter:
 func _boss_talking() -> bool:
 	return _boss_line_t >= 0.0
 
-## 騎士落地：鏡頭拉到他面前拍一下（鏡頭原本的位置先記下來），同時開始說第一句
+## 豪王登場時保留台詞與緩衝時間，不移動玩家的俯視鏡頭。
 func _start_boss_cut() -> void:
 	var knight := _knight()
 	if knight:
@@ -192,10 +190,6 @@ func _start_boss_cut() -> void:
 	if player == null or _boss_cut >= 0.0:
 		return
 	_boss_cut = 0.0
-	_boss_back = player.global_transform
-	var head := player.get_node_or_null("Head") as Node3D
-	_boss_head = head.rotation.x if head else 0.0
-	player.set_physics_process(false)
 
 func _end_boss_cut() -> void:
 	if _boss_cut < 0.0:
@@ -208,13 +202,6 @@ func _end_boss_cut() -> void:
 		_bird_t = FLEE_TIME
 		_pecked = false
 		_kn_cd = KNIGHT_CD        # 豪王剛講完話，也要一下子才出手（不然家豪剛好站在旁邊就白挨一下）
-	if player:
-		player.global_transform = _boss_back
-		var head := player.get_node_or_null("Head") as Node3D
-		if head:
-			head.rotation.x = _boss_head
-		player.set("velocity", Vector3.ZERO)
-		player.set_physics_process(true)
 
 ## 說下一句。對話框已經在畫面上的話直接換字，不要每一句都重新滑上來
 func _say_boss_line(knight: Fighter) -> void:
@@ -229,7 +216,6 @@ func _say_boss_line(knight: Fighter) -> void:
 	_boss_line_t = 0.0
 
 ## 每一畫面：台詞照時間一句一句換（說完最後一句，對話框自己滑下去）；
-## 特寫的時候鏡頭擺在騎士斜前方、比他矮一點往上看，時間到就還給玩家
 func _tick_boss_cut() -> void:
 	var knight := _knight()
 	if _boss_line_t >= 0.0:
@@ -248,13 +234,6 @@ func _tick_boss_cut() -> void:
 	if _boss_cut >= BOSS_CUT_TIME:
 		_end_boss_cut()
 		return
-	var fwd := Vector3(sin(knight.yaw), 0.0, cos(knight.yaw))
-	var side := Vector3(fwd.z, 0.0, -fwd.x)
-	_aim_camera(knight.pos + fwd * 4.4 + side * 1.7 + Vector3(0.0, 1.7, 0.0), knight.pos + Vector3(0.0, 2.1, 0.0))
-
-## 騎士登場的特寫也算鏡頭被借走：神的手收起來
-func _camera_borrowed() -> bool:
-	return _boss_cut >= 0.0 or super()
 
 ## 劈火山的時候烏雲拉得很高（雷道具會問）：不然噴出來的岩漿球會被烏雲擋住
 func thunder_cloud_height(p: Vector3) -> float:
@@ -326,7 +305,7 @@ func _knight_strike(f: Fighter) -> void:
 
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
-	return ["用雷劈火山口，岩漿球飛出來之後按住風，把它吹到敵人身上或湖裡。雷和風都不能直接對人用；對著沙地吹風，沙子會讓下風處的敵人看不見。敵人站在湖水裡的時候用雷劈湖，也能把他電倒。"]
+	return ["用雷劈火山口，岩漿球飛出來之後切換到風，按住左鍵拖曳，把它吹到敵人身上或湖裡。雷和風都不能直接對人用；對著沙地吹風，沙子會讓下風處的敵人看不見。敵人站在湖水裡的時候用雷劈湖，也能把他電倒。"]
 
 ## 最後一關過了：整個大關拿到幾顆星星（每一小關三顆：過關、用神蹟做到的事、場上那顆星星）
 func _win_line() -> String:
@@ -347,7 +326,7 @@ func _prepare_hint() -> String:
 func _defeat_tip() -> String:
 	if _boss_phase:
 		return "提示：豪王的盔甲怕熱：把岩漿球吹到他頭上；他走進湖裡的時候，用雷劈湖也行。"
-	return "提示：雷劈火山口噴出岩漿球，按住風把它吹到農夫頭上，再放開讓它掉下去。"
+	return "提示：雷劈火山口噴出岩漿球，選風，拖曳把它吹到農夫頭上，再放開讓它掉下去。"
 
 # ---------------------------------------------------------------- 開場、重試
 
