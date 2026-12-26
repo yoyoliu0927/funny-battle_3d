@@ -22,7 +22,7 @@ const RUSH_SPEED := 2.1        # 工人衝刺的速度
 const CATCH := 1.1             # 碰到家豪的距離
 const LUNGE_R := 2.6           # 守衛撲過來的距離
 const CAGE_REACH := 2.7        # 籠子變大了，走到籠門前就算
-const ON_ROUTE := 0.75         # 香蕉皮離路線多近算「在路線上」
+const ON_ROUTE := 0.5          # 香蕉皮離路線多近算「在路線上」：要比 PEEL_STEP 小，不然準心是綠的、工人卻直接走過去
 const LIFT_TIME := 0.9         # 被抓住之後拎起來晃多久才結束
 const WIN_SHOW := 2.8          # 過關演出幾秒後才跳結算
 const HAT_Y := 2.45            # 雪人頭扣在工人頭上的高度（貼著頭頂）
@@ -2854,7 +2854,7 @@ func _update_slide_preview() -> void:
 		and not items.is_empty() and items[selected].id == "banana" and charges[selected] != 0
 	if aiming:
 		results = _tier(peel_outcome(aim_point))
-	_aim_on_route = not results.is_empty()
+	_aim_on_route = results.any(func(r): return String(r.text) != "雪地")   # 丟在雪上沒用：不要給綠圈
 	_aim_results = results
 	_aim_ends.clear()
 	_draw_slides(im, results, Color(1, 1, 1, 1), 0.1, Color(0.2, 0.14, 0.1, 0.95), true)

@@ -1838,8 +1838,35 @@ func _item_hint(i: int) -> String:
 		return h
 	return ITEM_HINTS.get(items[i].id, "")
 
+var _next_slip: PanelContainer
+
+## 打贏之後還要玩家做一件事才會往下走：回傳那句話，做到之前一直掛在畫面下方；空字串＝沒有
+func _todo_after_win() -> String:
+	return ""
+
+func _tick_next_slip() -> void:
+	var t := _todo_after_win()
+	if t == "":
+		if _next_slip:
+			_next_slip.visible = false
+		return
+	if _next_slip == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 20
+		add_child(layer)
+		_next_slip = PanelContainer.new()
+		UIStyle.slip(_next_slip, Vector2(24, 12))
+		_next_slip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_next_slip.add_child(UIStyle.mouse_hint("left", t, 27))
+		layer.add_child(_next_slip)
+	_next_slip.visible = not get_tree().paused
+	_next_slip.reset_size()
+	var vs := get_viewport().get_visible_rect().size
+	_next_slip.position = Vector2((vs.x - _next_slip.size.x) * 0.5, vs.y - 30.0 - _next_slip.size.y)
+
 ## 每一畫面看一次：選的道具換了，就在畫面最下面中間顯示那個道具的一行說明，過幾秒淡掉
 func _tick_item_hint(dt: float) -> void:
+	_tick_next_slip()
 	if _hotbar == null:
 		return
 	if _hint_label == null:

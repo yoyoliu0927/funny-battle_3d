@@ -232,6 +232,8 @@ func _stage2_gift() -> void:
 	var ev := InputEventAction.new()
 	ev.action = "battle_start"
 	ev.pressed = true
+	for k in 12:
+		bt._entry._process(0.1)       # 剛進關 1 秒內的 Enter 不算（entry_help.gd），先過了再按
 	bt._input(ev)
 	bt._unhandled_input(ev)
 	_check("介紹中按 Enter 直接開打", bt.phase == bt.Phase.RUNNING)

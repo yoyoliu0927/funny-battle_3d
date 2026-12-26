@@ -214,6 +214,7 @@ var cooldowns: Array = []      # 每個神蹟剩下的冷卻秒數
 var no_cooldown := false       # 自動驗收用：跳過冷卻
 var _last_pos := {}            # 每個角色上一步的位置（判斷有沒有在走）
 var aim_point: Variant = null
+var _entry: Node               # 剛進關的小保護（scripts/battle/entry_help.gd）
 var _preview: MeshInstance3D
 var _dots: Array = []          # 預測路徑的小點
 var _path_cache_at := Vector3(INF, INF, INF)
@@ -825,6 +826,7 @@ func _ready() -> void:
 		_start_intro()
 	elif not _auto_run():
 		start_tutorial()
+	_entry = preload("res://scripts/battle/entry_help.gd").attach(self)
 
 ## 自動測試在跑（--autotest，或 tools/smoke_test.gd）：不跳教學、不播進場鏡頭、不寫存檔
 static func _auto_run() -> bool:
@@ -1344,6 +1346,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_win_continue()
 		return
 	if event.is_action_pressed("battle_start"):
+		if _entry != null and _entry.holding():
+			return            # 看劇情時多按的 Enter（見 scripts/battle/entry_help.gd）
 		start()
 	elif event.is_action_pressed("battle_reset"):
 		reset()
@@ -1400,8 +1404,10 @@ func _update_aim() -> void:
 	if view and view.overview:
 		var ray: Array = view.mouse_ray()   # 俯看時用滑鼠指的位置瞄準
 		aim_point = world.ray_ground(ray[0], ray[1], 160.0)
-		return
-	aim_point = world.ray_ground(camera.global_position, -camera.global_basis.z, 70.0)
+	else:
+		aim_point = world.ray_ground(camera.global_position, -camera.global_basis.z, 70.0)
+	if aim_point != null and tut != null:
+		aim_point = tut.snap(aim_point)   # 新手引導的圈圈有吸力（見 do_guide.gd）
 
 # ------------------------------------------------------------------ 兩種視角（Tab）：家豪旁邊 ↔ 俯看全場（共用的 scripts/battle/view_toggle.gd）
 
