@@ -314,12 +314,17 @@ func _result_stars() -> Array:
 
 ## 輸了：晚餐畫面上不要還掛著左上角的星星紙卡（評審：輸了還看得到亮著的星，以為有拿到）
 func _show_defeat() -> void:
+	var reveal := not defeat_shown
 	super()
+	if reveal and _dinner_song:
+		_dinner_song.play()
 	if _star_layer:
 		_star_layer.visible = false
 
 func _hide_defeat() -> void:
 	super()
+	if _dinner_song:
+		_dinner_song.stop()
 	if _star_layer:
 		_star_layer.visible = true
 
@@ -429,6 +434,67 @@ const NightIcon := preload("res://levels/liuchiyu/items/night_item.gd")      # �
 const NIGHT_SLOT := 74.0         # 夜晚那一格多大（跟技能欄的卡片一樣大）
 const NIGHT_GAP := 34.0          # 跟道具欄隔多遠
 
+## 夜視標記畫在光圈之上，文字維持螢幕尺寸，不跟著 3D 物件縮小。
+class NightGuide extends Control:
+	const WIND := Color("7af1d5")
+	const BOLT := Color("ffda72")
+	const INK := Color("101d30")
+	var markers: Array = []
+	var caption := ""
+	var bottom := 72.0
+	var bubble := StyleBoxFlat.new()
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bubble.set_corner_radius_all(12)
+		bubble.set_border_width_all(2)
+		bubble.bg_color = Color(INK, 0.96)
+
+	func _tag(at: Vector2, msg: String, tint: Color, fs: int) -> void:
+		var font := UIStyle.font()
+		var w := font.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var rect := Rect2(at - Vector2(w * 0.5 + 11, fs * 0.5 + 7), Vector2(w + 22, fs + 14))
+		bubble.border_color = tint
+		draw_style_box(bubble, rect)
+		var baseline := (font.get_ascent(fs) - font.get_descent(fs)) * 0.5
+		draw_string(font, at + Vector2(-w * 0.5, baseline), msg, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tint)
+
+	func _draw() -> void:
+		for pair in markers:
+			var at: Vector2 = pair[0]
+			var color: Color = pair[2]
+			var above := at - Vector2(0, 42)
+			draw_line(above, at, INK, 6, true)
+			draw_line(above, at, color, 3, true)
+			draw_circle(at, 7.0, INK)
+			draw_circle(at, 4.0, color)
+			_tag(above, pair[1], color, 20)
+		if not caption.is_empty():
+			_tag(Vector2(size.x * 0.5, size.y - bottom), caption, Color("fff7df"), 25)
+
+var _night_guide: NightGuide
+
+func _mark_night(p: Vector3, label: String, thunder := false) -> void:
+	if not camera.is_position_behind(p):
+		_night_guide.markers.append([camera.unproject_position(p), label, NightGuide.BOLT if thunder else NightGuide.WIND])
+
+func _night_targets() -> String:
+	return ""
+
+func _update_night_guide(held: bool) -> void:
+	_night_guide.visible = held and not _camera_borrowed()
+	if not _night_guide.visible:
+		return
+	_night_guide.markers.clear()
+	if _held_id() == "wind":
+		for patch in _sand:
+			if patch.cd <= 0.0:
+				_mark_night(patch.pos, "沙地")
+	_night_guide.caption = _night_targets()
+	_night_guide.bottom = 113.0 if _note_t > 0.0 else 72.0
+	_night_guide.queue_redraw()
+
 var _night_slot: Panel
 var _night_box: StyleBoxFlat
 
@@ -437,8 +503,12 @@ var _night_box: StyleBoxFlat
 func _tick_night() -> void:
 	if world == null or world.get("night") == null:
 		return
-	# 還沒介紹到夜晚（第一小關一開始）之前右鍵沒有作用：技能欄旁邊那一格、說明卡上的「右鍵」也都還沒出現
-	var held: bool = _night_shown and not _leaving and not defeat_shown and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	# 不必等教學播完。剛進關就開打的玩家也能立即查看提示。
+	var held: bool = not _leaving and not defeat_shown and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	if held and not _night_shown:
+		_night_shown = true
+		if help_popup:
+			help_popup.set_pages(_tutorial_pages())
 	if held != world.night:
 		world.night = held
 		world._apply_time()
@@ -450,6 +520,8 @@ func _tick_night() -> void:
 		var layer := CanvasLayer.new()
 		layer.layer = 20
 		add_child(layer)
+		_night_guide = NightGuide.new()
+		layer.add_child(_night_guide)
 		_night_slot = Panel.new()
 		_night_slot.custom_minimum_size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
 		_night_slot.size = Vector2(NIGHT_SLOT, NIGHT_SLOT)
@@ -482,8 +554,8 @@ func _tick_night() -> void:
 		_night_slot.add_child(icon)
 		# 按鍵：一顆小小的鍵帽貼在卡片底下（跟畫面右下角「H 操作說明」那一排同一種樣子）
 		var key := Label.new()
-		key.text = "右鍵"
-		key.add_theme_font_size_override("font_size", 14)
+		key.text = "按住右鍵"
+		key.add_theme_font_size_override("font_size", 17)
 		key.add_theme_color_override("font_color", UIStyle.INK)
 		var kb := StyleBoxFlat.new()
 		kb.bg_color = Color(1.0, 0.973, 0.906)
@@ -512,6 +584,7 @@ func _tick_night() -> void:
 	_night_box.border_color = UIStyle.accent() if held else UIStyle.INK
 	_night_box.set_border_width_all(4 if held else 3)
 	_night_box.border_width_bottom = 6 if held else 5
+	_update_night_guide(held)
 
 # ---------------------------------------------------------------- 家豪不踩水（水灘、湖）
 
@@ -591,14 +664,16 @@ func _aim_camera(from: Vector3, at: Vector3) -> void:
 	if head:
 		head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 
-## 使用共用 Tab 的俯角。北岸要看見外海礁石，高原要看見火山和岩漿球。
+## 比一般俯視更靠近角色。北岸保留兩側機關，高原多留火山噴發的空間。
+const FIGURE_SCALE := 1.32
+const OVERVIEW_PITCH := 51.0
 func _overview() -> void:
 	var n := _stage_no() - 1
-	var center: Vector3 = [Vector3(0, 1, 0), Vector3(3, 1, 1), Vector3(-5, 16, 2)][n]
+	var center: Vector3 = [Vector3(0, 1, 1.5), Vector3(2, 1, 2), Vector3(-6, 16, 3)][n]
 	var vs := get_viewport().get_visible_rect().size
-	var dist: float = [31.0, 36.0, 38.0][n]
+	var dist: float = [26.5, 30.5, 34.5][n]
 	dist *= maxf(1.0, (16.0 / 9.0) * vs.y / vs.x)
-	var pitch := ViewToggle.OVERVIEW_PITCH
+	var pitch := deg_to_rad(OVERVIEW_PITCH)
 	_aim_camera(center + Vector3(0.0, sin(pitch), cos(pitch)) * dist, center)
 
 func _resize_overview() -> void:
@@ -1176,7 +1251,7 @@ func _level_step(dt: float) -> void:
 # ---------------------------------------------------------------- 神不能直接干預凡人
 
 const DIRECT_MSG := "神不能直接干預凡人"
-const PERSON_R := 0.55           # 視線離人的身體多近算「直接指著他」
+const PERSON_R := 0.70           # 視線離人的身體多近算「直接指著他」
 
 ## 準心現在是不是直接指著某個人——敵人或家豪（視線穿過他的身體，而且他比地面近）。沒有就回傳 null。
 ## 道具裡寫 var no_direct := true 的（雷、風），指著人的時候不能施放；
@@ -1197,7 +1272,7 @@ func _aimed_person() -> Fighter:
 	for f in people:
 		if not f.alive() or f.data.get("hidden", false):
 			continue
-		var h: float = maxf(1.9, float(f.data.get("bar_y", 0.0)) * 0.85)
+		var h: float = maxf(1.9, f.bar_y * 0.85) * FIGURE_SCALE
 		var y := 0.25
 		while y <= h:
 			var q: Vector3 = f.pos + Vector3(0.0, y, 0.0)
@@ -1615,7 +1690,7 @@ class AimMark extends Control:
 			draw_circle(c, 3.0, col)
 		# 俯視時家豪比較小，頭頂加一個綠色記號，和紅色的農夫分開。
 		if not arrow_on and arrow_at != Vector2.ZERO:
-			var tip := arrow_at - Vector2(0, 20)
+			var tip := arrow_at - Vector2(0, 7)
 			var shape := PackedVector2Array([tip + Vector2(-10, -8), tip, tip + Vector2(10, -8)])
 			draw_polyline(shape, EDGE, 9.0, true)
 			draw_polyline(shape, HERO, 5.0, true)
@@ -1647,7 +1722,7 @@ func _ray_near_person() -> bool:
 	for f in all_fighters():
 		if not f.alive() or f.data.get("hidden", false):
 			continue
-		var h: float = maxf(1.9, float(f.data.get("bar_y", 0.0)) * 0.85)
+		var h: float = maxf(1.9, f.bar_y * 0.85) * FIGURE_SCALE
 		var y := 0.25
 		while y <= h:
 			var q: Vector3 = f.pos + Vector3(0.0, y, 0.0)
@@ -1686,7 +1761,7 @@ func _tick_aim_mark() -> void:
 		var p: Vector3 = bird.pos + Vector3(0.0, bird.air + 0.6, 0.0)
 		var behind := camera.is_position_behind(p)
 		var sp := camera.unproject_position(p)
-		at = sp
+		at = camera.unproject_position(p + Vector3.UP * 1.8)
 		if behind or sp.x < 0.0 or sp.y < 0.0 or sp.x > vs.x or sp.y > vs.y:
 			on = true
 			var d := sp - vs * 0.5
@@ -1738,7 +1813,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_pointer = event.position
 		_cancel_drag()
 		if _night_slot and _night_slot.is_visible_in_tree() and _night_slot.get_global_rect().has_point(_pointer):
-			toast("按住右鍵變晚上", 1.4)
+			toast("按住右鍵看機關提示", 1.4)
 		elif _hotbar.is_visible_in_tree() and _hotbar.get_global_rect().has_point(_pointer):
 			var slot := floori((_pointer.x - _hotbar.global_position.x - 2.0) / Hotbar.S)
 			select_skill(slot)
@@ -1791,11 +1866,53 @@ func _hide_dead_bars() -> void:
 ## 家豪在這個大關只有三顆心（共用設定是五顆；一顆心 = HEART_HP 點血）
 const BIRD_HEARTS := 3
 
+# 《楓下秋祭》兩版同時起播，切換時只調音量，保留相同拍點。
+var _breeze: AudioStreamPlayer
+var _festival: AudioStreamPlayer
+var _dinner_song: AudioStreamPlayer
+var _music_mix := Vector2.ZERO
+
+func _music_player(track: AudioStream, gain: float) -> AudioStreamPlayer:
+	var channel := AudioStreamPlayer.new()
+	channel.stream = track
+	channel.volume_linear = gain
+	add_child(channel)
+	return channel
+
+func _setup_music() -> void:
+	# 無畫面的自動測試預設不開音軌，測配樂時可傳入 -- --audio。
+	if DisplayServer.get_name() == "headless" and not OS.get_cmdline_user_args().has("--audio"):
+		return
+	_breeze = _music_player(preload("res://levels/liuchiyu/assets/audio/maple_breeze.wav"), 0.0)
+	_festival = _music_player(preload("res://levels/liuchiyu/assets/audio/maple_festival.wav"), 0.0)
+	# 晚餐插曲僅供本機試玩，沒有附帶這首歌的版本也能正常結算。
+	const DINNER := "res://levels/liuchiyu/assets/audio/dinner_short.ogg"
+	if ResourceLoader.exists(DINNER):
+		_dinner_song = _music_player(load(DINNER), db_to_linear(-15.0))
+	_breeze.play()
+	_festival.play()
+
+func _tick_music(dt: float) -> void:
+	if not _breeze:
+		return
+	var target := Vector2.RIGHT if phase == Phase.PREPARE else Vector2.DOWN
+	if phase == Phase.ENDED:
+		target = Vector2(0.35, 0.0) if _won() else Vector2.ZERO
+	if _music_mix == target:
+		return
+	_music_mix = _music_mix.move_toward(target, dt * 1.9)
+	_breeze.volume_linear = _music_mix.x * db_to_linear(-16.0)
+	_festival.volume_linear = _music_mix.y * db_to_linear(-15.0)
+
 func _level_setup() -> void:
 	super()
+	_setup_music()
 	if bird:
 		bird.max_hp = BIRD_HEARTS * HEART_HP
 		bird.hp = bird.max_hp
+	# 只調整模型和游標辨識範圍，不改移動、攻擊距離或傷害。
+	for f in all_fighters():
+		f.node.scale *= FIGURE_SCALE
 	use_view_toggle = false
 	player.set_physics_process(false)
 	player.set_process_unhandled_input(false)
@@ -1872,7 +1989,7 @@ func _tick_item_hint(dt: float) -> void:
 	if _hint_t > 0.0:
 		_hint_t -= dt
 	# 位置跟「現在還無法使用」那種提示一樣：畫面最下面中間的一行（那種提示出現的時候這一行先讓位）
-	_hint_label.visible = _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_wait <= 0.0
+	_hint_label.visible = not world.night and _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_wait <= 0.0
 	if _hint_label.visible:
 		var vs := get_viewport().get_visible_rect().size
 		_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1942,7 +2059,7 @@ func _key_rows() -> Array:
 		rows[0][1] = "選雷點擊，選風拖曳"
 		rows.append(["1～%d" % items.size(), "換神蹟"])
 	if _night_shown:
-		rows.append(["右鍵", "按住變晚上"])
+		rows.append(["右鍵", "按住看提示"])
 	rows.append(["Enter", "開打"])
 	return rows
 
@@ -2115,7 +2232,7 @@ var _gift_queue: Array = []      # 排隊等著介紹的（道具的 id；"night
 var _night_shown := true         # 「夜晚」那一格現在可不可以露出來（還沒介紹到它之前先藏著）
 ## 「夜晚」不是技能欄裡的道具，介紹的時候名字和說明寫在這裡
 const NIGHT_NAME := "夜晚"
-const NIGHT_HINT := "按住右鍵：變成晚上，可以互動的東西會發光"
+const NIGHT_HINT := "按住右鍵，查看機關和操作提示"
 var _gift_plain := 0             # 接下來幾行只寫道具的名字（一開始的風和夜晚，本來就有的，不是新拿到的）
 var _gift := {}                  # 正在講的那一行：{t: 講了幾秒, i: 第幾個道具（-1 = 夜晚）}
 var _gift_wait := 0.0            # 下一行還要等多久
@@ -2170,7 +2287,7 @@ func _start_gift(i: int) -> void:
 	_gift_icon.texture = NightIcon.new().icon if night else (items[i].icon_tex if items[i].icon_tex != null else items[i].icon)
 	_gift_row.reset_size()
 	if night:
-		_night_shown = true         # 夜晚那一格從現在開始露出來（跟著字幕一起跳一下）、右鍵從現在開始有作用
+		_night_shown = true
 		if help_popup:
 			help_popup.set_pages(_tutorial_pages())        # 說明卡上也多一列「右鍵」
 	elif _hotbar:
@@ -2205,7 +2322,7 @@ func _tick_gift(dt: float) -> void:
 	_gift.t += dt
 	var t: float = _gift.t
 	var vs := get_viewport().get_visible_rect().size
-	_gift_row.visible = not defeat_shown and not _leaving
+	_gift_row.visible = not world.night and not defeat_shown and not _leaving
 	_gift_row.position = Vector2((vs.x - _gift_row.size.x) * 0.5, vs.y - NOTE_BOTTOM - GIFT_ABOVE - _gift_row.size.y)
 	_gift_row.modulate.a = clampf(t / GIFT_FADE, 0.0, 1.0) * clampf((GIFT_LINE - t) / GIFT_FADE, 0.0, 1.0)
 	if int(_gift.i) < 0 and _night_slot:
@@ -2234,6 +2351,7 @@ func _process(dt: float) -> void:
 	_hide_texts()
 	_hide_dead_bars()
 	_tick_night()
+	_tick_music(dt)
 	_tick_gift(dt)
 	_tick_zaps(dt)
 	_tick_item_hint(dt)

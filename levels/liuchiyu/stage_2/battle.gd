@@ -611,6 +611,22 @@ func _hit_gate_tree(p: Vector3) -> bool:
 	return flat_dist(p, world.gate_tree_mid()) <= 0.6
 
 ## 晚上會閃藍綠色的光的東西：還站著的枯樹、崖壁上那棵、水灘
+func _night_targets() -> String:
+	var bolt := _held_id() == "thunder"
+	var ready := false
+	for t in _trees:
+		if t.fall < 0.0 and t.struck != bolt:
+			_mark_night(t.pos + Vector3.UP * 1.0, "樹" if bolt else "吹倒", bolt)
+			ready = true
+	if not bolt:
+		return "風　從劈開的樹往敵人拖曳" if ready else "先按 1 選雷，點擊枯樹劈開它"
+	if not _gate.is_empty() and _gate.fall < 0.0:
+		var trunk: Vector3 = world.gate_rock_top() + world.gate_tree_fallen_basis(0.0) * Vector3.UP * 7.0
+		_mark_night(trunk, "崖壁樹", true)
+	for pool in world.zone_pools(2):
+		_mark_night(pool.center, "水", true)
+	return "雷　點水灘電敵人，或劈開樹再按 2 吹倒"
+
 func _glow_nodes() -> Array:
 	var out: Array = []
 	for t in _trees:
@@ -678,7 +694,7 @@ func _level_visuals() -> void:
 			f.data["gone_t"] = gone
 			var k := clampf(gone / SQUASH_TIME, 0.0, 1.0)
 			var keep := clampf(1.0 - (gone - GATE_GONE) / GONE_TIME, 0.0, 1.0)
-			f.node.scale = Vector3(1.0 + 0.7 * k, lerpf(1.0, 0.08, k), 1.0 + 0.7 * k) * maxf(keep, 0.001)
+			f.node.scale = Vector3(1.0 + 0.7 * k, lerpf(1.0, 0.08, k), 1.0 + 0.7 * k) * FIGURE_SCALE * maxf(keep, 0.001)
 			f.node.visible = keep > 0.0
 	# 崖壁上那棵枯樹：站著 → 被劈之後整棵倒向守門員；拿著雷指到它會變淺白色
 	if not _gate.is_empty():

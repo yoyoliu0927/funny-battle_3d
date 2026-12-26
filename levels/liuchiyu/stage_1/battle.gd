@@ -296,6 +296,16 @@ func _update_highlights_aim() -> void:
 	world.set_highlight(world.dead_tree_node(), can and world.tree_in_reach(p))
 
 ## 晚上會閃藍綠色的光的東西：還能互動的才閃
+func _night_targets() -> String:
+	if world.tree_struck() and not world.bridge_ready():
+		_mark_night(world.dead_tree_pos(), "枯樹")
+		return "按住枯樹，往畫面上方拖曳搭橋"
+	if not _rock_rolling:
+		_mark_night(_rock.global_position, "滾石")
+	if not _mill_gone:
+		_mark_night(world.windmill_pos() + Vector3.UP * 4.0, "風車")
+	return "風　按住標記處，往想吹的方向拖曳"
+
 func _glow_nodes() -> Array:
 	return [
 		[_rock, not _rock_rolling],
@@ -320,7 +330,7 @@ func _aim_targets() -> Array:
 	if not _rock_rolling:
 		out.append({"pos": Vector3(_rock_pos.x, world.height_at(_rock_pos.x, _rock_pos.y), _rock_pos.y), "h": ROCK_R * 2.0, "r": ROCK_R + 0.6})
 	if not _mill_gone:
-		out.append({"pos": world.windmill_pos(), "h": 15.0, "r": 4.0})
+		out.append({"pos": world.windmill_pos(), "h": 7.2 * world.MILL_SCALE, "r": 3.0})
 	if world.tree_struck() and not world.bridge_ready():
 		out.append({"pos": world.dead_tree_pos(), "h": 11.0, "r": 2.6})
 	return out

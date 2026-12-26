@@ -94,6 +94,16 @@ func _make_items() -> Array:
 	]
 
 ## 晚上會閃藍綠色的光的東西：火山、小湖（岩漿掉進去會變成鵝卵石）
+func _night_targets() -> String:
+	if _held_id() == "thunder":
+		_mark_night(world.volcano_top(), "火山口", true)
+		for pool in world.zone_pools(3):
+			_mark_night(pool.center + Vector3.LEFT * 3.5, "湖水", true)
+		return "雷　劈湖水電敵人，或劈火山口再按 2 吹岩漿球"
+	if not _bombs.is_empty():
+		return "風　拖曳控制岩漿球方向，放開讓它落下"
+	return "風　從沙地往敵人拖曳，或按 1 選雷劈火山口"
+
 func _glow_nodes() -> Array:
 	var out: Array = [[world.volcano_node(), true]]
 	for pool in world.zone_pools(3):
@@ -1160,8 +1170,13 @@ func _level_visuals() -> void:
 	if not world.has_method("volcano_set"):
 		return
 	world.volcano_set(1.0)        # 岩漿一直是滿的，等雷來劈
+	# 讓噴到左上方的岩漿球保持可見，球離開後就恢復目標卡。
+	var card := _star_rows.get_parent() as Control if _star_rows else null
+	var over_card := false
 	for b in _bombs:
 		var p: Vector3 = b.pos
+		if card and card.get_global_rect().grow(35.0).has_point(camera.unproject_position(p)):
+			over_card = true
 		if is_instance_valid(b.node):
 			(b.node as Node3D).global_position = p
 		if is_instance_valid(b.mark):
@@ -1173,6 +1188,8 @@ func _level_visuals() -> void:
 			# 底下是湖水（會變成石頭）或是有敵人（會燙到）：圈變綠色，不然是紅色
 			var mat := (b.mark as MeshInstance3D).material_override as StandardMaterial3D
 			mat.albedo_color = MARK_GREEN if wet or _over_enemy(p) else MARK_RED
+	if card:
+		card.modulate.a = 0.18 if over_card else 1.0
 	for pl in _pools:
 		(pl.mat as ShaderMaterial).set_shader_parameter("heat", clampf(1.0 - pl.t / POOL_TIME, 0.0, 1.0))
 	_tick_boss_cut()
