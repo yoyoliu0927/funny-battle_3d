@@ -655,6 +655,7 @@ const BGM_SILENT := -80.0
 static var _bgm_streams := {}  # 第一次選到才解碼，換場景後重用
 static var _bgm_index := -1
 static var _bgm_pos := 0.0       # 上次放到第幾秒
+static var _bgm_begun := false   # 這次開遊戲放出聲音過了沒：標題、開場劇情的時候先不播，第一次輪到它才從頭開始
 var _bgm: AudioStreamPlayer
 var _bgm_in_db := 0.0            # 淡入：標題音樂收掉、DJ 表演結束之後從 -40 慢慢回到 0
 var _bgm_hold := false           # 先不要放背景音樂（第一次玩：標題之後直接接開場劇情）
@@ -669,6 +670,10 @@ func _tick_bgm(dt: float) -> void:
 	else:
 		_bgm_in_db = move_toward(_bgm_in_db, 0.0, dt * 20.0)
 	var on: bool = _bgm_free() and not _bgm_hold and not dj
+	if on and not _bgm_begun:
+		_bgm_begun = true
+		_bgm_in_db = 0.0             # 從頭播就不用淡入，前奏才聽得到
+		_restart_theme()
 	var v: float = BGM_GAINS[_bgm_index] + _bgm_in_db if on else BGM_SILENT
 	if absf(_bgm.volume_db - v) > 0.01:  # 有變才設（網頁版每設一次都要叫瀏覽器改一次）
 		_bgm.volume_db = v
@@ -2908,7 +2913,8 @@ func _select_theme() -> void:
 	_bgm.stream = _bgm_streams[index]
 	if _bgm_pos >= _bgm.stream.get_length():
 		_bgm_pos = 0.0
-	_bgm.play(_bgm_pos)
+	if _bgm_begun:
+		_bgm.play(_bgm_pos)
 	if _menu != null and _menu.is_open:
 		_tick_bgm(0.0)  # 選單打開時地圖不會自己更新
 
