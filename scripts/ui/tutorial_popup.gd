@@ -127,7 +127,9 @@ func _show_page(i: int) -> void:
 	# 只有一頁（按 H 的速查卡）：不顯示第幾頁、頁點、上一頁／下一頁，✕、Esc 或再按一次 H 關掉
 	var single := pages.size() == 1
 	_bottom.visible = not single
-	_kicker.visible = not single          # 速查卡不需要「教學 1/1」
+	# 速查卡不需要「教學 1/1」：只把字藏起來、位置留著，✕ 才會一直在右上角
+	# （原本整個藏掉，✕ 就跑到左上角，跟冰雪島的說明卡一左一右，評審抓到的）
+	_kicker.modulate.a = 0.0 if single else 1.0
 	if tex:
 		_atlas.atlas = tex
 		_frames = COLS * int(tex.get_height() / FH)
@@ -347,6 +349,8 @@ func _build() -> void:
 	# 右：標題、分隔線、說明、操作（鍵帽／滑鼠圖示）
 	var info := VBoxContainer.new()
 	info.custom_minimum_size = Vector2(330, 0)
+	# 純文字頁（沒有示範動畫）右欄撐滿卡片：不然下面翻頁那一排比較寬，右半邊空一大塊（評審：「一個大空框」）
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.add_theme_constant_override("separation", 12)
 	row.add_child(info)
 	_title = _label(38, UIStyle.accent())

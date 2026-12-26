@@ -17,7 +17,7 @@ const BRIDGE_TREE := 3          # 第幾棵枯樹可以當橋（GROVE_TREES 裡�
 const TREE_H := 12.0           # 枯樹多高（倒下來可以壓到這麼遠；要跟 island_world.gd 的 GROVE_H 一樣）
 const POOL_BIRD_DAMAGE := HIT_HALF  # 家豪站在水灘裡被電到扣多少血（半顆心；最多電到剩半顆，不會被自己人電死）
 ## 家豪被電到的時候說的話
-const ZAP_LINE := "要變烤雞了..."
+const ZAP_LINE := "要變烤雞了……"
 const BRIDGE_ANGLE := 60.0     # 風的方向和「樹到礁石」的方向差幾度以內，樹就會倒在礁石上
 const TRUNK_BLOCK := 0.7       # 站著的樹擋路的半徑
 const BOLT_REACH := 4.0        # 雷劈在離樹多近才算劈中
@@ -150,6 +150,16 @@ func _process(dt: float) -> void:
 		_crew_label.text = "農夫 %d/%d" % [farm_up, farm_n]
 	_guard_label.text = "守門員 %d/%d" % [gate_up, gate_n]
 
+## 農夫錯開加入（做法見 island_battle.gd 的 _join_at）：第一個農夫照常，後面兩個開打後幾秒才注意到家豪，
+## 新手才有時間先學會飛、瞄準枯樹和水灘。
+## 什麼都不做的話後面兩個人還是會先後圍上來、把家豪踢倒（levels/liuchiyu/tests/play.gd 量的：
+## 家豪第一次挨踢從開打 5 秒延到 9 秒、倒下從 9 秒延到 16 秒）；守門員也只有崖壁那棵樹砸得倒。
+## 農夫2 再晚一點（11 秒）家豪就會一個一個打贏，這一關就不用幫忙了，所以不要拉太開。
+const JOIN_AT := {"農夫3": 7.0, "農夫2": 9.0}
+
+func _join_at() -> Dictionary:
+	return JOIN_AT
+
 ## 守門員：站著不動（不叫一般敵人的行為）；倒下之後才交給共用程式處理
 func _tick_enemy(f: Fighter, dt: float) -> void:
 	if f.kind == "gate" and f.alive():
@@ -161,12 +171,12 @@ func _tick_enemy(f: Fighter, dt: float) -> void:
 		return
 	super(f, dt)
 
-## 家豪不會去打守門員
+## 家豪不會去打守門員，也不會去找還在忙的農夫（不然他會一個一個偷襲，農夫永遠圍不起來）
 func nearest_enemy(from: Vector3) -> Fighter:
 	var best: Fighter = null
 	var bd := INF
 	for f in enemies:
-		if f.alive() and f.kind != "gate":
+		if f.alive() and f.kind != "gate" and not _busy(f):
 			var d := flat_dist(from, f.pos)
 			if d < bd:
 				bd = d
@@ -210,6 +220,10 @@ func _prepare_hint() -> String:
 
 func _win_line() -> String:
 	return "往石階上面的高原走。"
+
+## 輸了的時候的提示：這一關的兩招（倒樹壓人、劈水灘）
+func _defeat_tip() -> String:
+	return "提示：雷先劈開枯樹，再按住風把它吹倒壓在農夫身上；農夫踩進水灘時，用雷劈那一灘。"
 
 func _next_stage() -> int:
 	return 3
@@ -354,11 +368,13 @@ func on_thunder(p: Vector3) -> void:
 		fx_root.add_child(smoke)
 		best.smoke = smoke
 		log_event("枯樹被雷劈開了")
+		pop_word("劈啪！", best.pos as Vector3, TREE_H * 0.6)
 	# 劈在崖壁上那棵枯樹：整棵倒下來
 	if not _gate.is_empty() and _gate.fall < 0.0 and _hit_gate_tree(p):
 		_gate.fall = 0.0
 		(_gate.mat as ShaderMaterial).set_shader_parameter("burnt", 1.0)
 		log_event("崖壁上的枯樹被雷劈下來")
+		pop_word("劈啪！", world.gate_tree_mid(), 3.0)
 
 	# 劈在水灘上：站在水裡的人都被電倒
 	for pool in world.zone_pools(2):
@@ -375,6 +391,7 @@ func on_thunder(p: Vector3) -> void:
 				f.set_state("dead")
 				anim(f, "Death")
 				log_event("%s在水裡被電倒了" % f.name)
+				pop_word("電到了！", f)
 		if bird.alive() and bird.air < 0.5 and flat_dist(bird.pos, pool.center) <= float(pool.r) * 1.3 and world.in_pool(2, bird.pos.x, bird.pos.z):
 			log_event("家豪在水裡被電到")
 			hit_bird(minf(POOL_BIRD_DAMAGE, maxf(bird.hp - 1.0, 0.0)), true, pool.center)
@@ -382,6 +399,8 @@ func on_thunder(p: Vector3) -> void:
 			stun_bird()        # 僵在原地抖一下，看得出被電到了
 		if n == 0:
 			log_event("雷劈在水灘上，水裡沒有人")
+		else:
+			feat_event("pool")        # 第二顆星：雷劈水灘電倒農夫
 
 ## 家豪現在會直接走進水灘（水只到腳踝）：他站在水裡的時候雷劈那一灘，他也會被電到。
 ## 以前會沿著岸邊繞過去（island_battle.gd 的 _keep_bird_dry()），這一小關不用了；函式留著，呼叫的地方不用改
@@ -437,6 +456,7 @@ func _step_gate_tree(dt: float) -> void:
 			f.set_state("dead")
 			anim(f, "Death")
 			log_event("倒下來的枯樹砸倒%s" % f.name)
+			pop_word("壓扁！", f)
 	if bird.alive() and bird.air < 0.5 and _under_gate(bird.pos, a, d):
 		log_event("倒下來的枯樹壓到家豪")
 		hit_bird(minf(TREE_BIRD_DAMAGE, maxf(bird.hp - 1.0, 0.0)), true, a)
@@ -447,7 +467,7 @@ func _under_gate(p: Vector3, a: Vector3, d: Vector3) -> bool:
 	return along > 1.0 and along < world.GATE_TREE_H and (rel - d * along).length() <= 2.4
 
 ## 農夫都倒下了、只剩守門員：家豪打不動他們，但還是一直想走上石階——
-## 走到守門員面前就被嚇得飛回來。連試兩次都不行，才說「THERE IS NOTHING I CAN DO」；
+## 走到守門員面前就被嚇得飛回來。連試兩次都不行，才說「我也無能為力啊……」（NOTHING_LINE）；
 ## 之後等一陣子再走過去試一次、又飛回來，一直重複到守門員被樹砸倒為止。
 const TRY_STOP := 2.0          # 走到離守門員多近就被趕回來
 const TRY_BACK := 3.0          # 被嚇到往後退多遠
@@ -519,7 +539,7 @@ func _say_nothing(dt: float) -> void:
 					_try_t = TRY_WAIT
 					bird.yaw = atan2(mid.x - bird.pos.x, mid.z - bird.pos.z)
 					log_event("家豪打不動守門員")
-					say("THERE IS NOTHING I CAN DO", _napoleon_tex)
+					say(NOTHING_LINE, _napoleon_tex)
 
 func _step_trees(dt: float) -> void:
 	_step_gate_tree(dt)
@@ -545,6 +565,7 @@ func _step_trees(dt: float) -> void:
 				f.set_state("dead")
 				anim(f, "Death")
 				log_event("倒下來的枯樹壓倒%s" % f.name)
+				pop_word("壓扁！", f)
 				n += 1
 		if bird.alive() and bird.air < 0.5 and _under(bird.pos, a, d):
 			log_event("倒下來的枯樹壓到家豪")

@@ -32,8 +32,16 @@ func _tutorial_steps() -> Array:
 		{"start": true, "say": "還有一片換你放，放好就開始", "why": "阿土滑出去會撞到誰？"},
 	]
 
+## 第 2、3 顆星一局只能拿一顆（陸吾吹了就不是「整局沒吹氣」）：還沒兩顆都拿過，就在過關卡上說要分兩局拿
+## （評審第 6 輪：路線上的評審會看到一張永遠缺一顆星的卡片）
+func _card_note() -> String:
+	var best := _best()
+	if best.has("luwu_blow") and best.has("luwu_idle"):
+		return ""
+	return "「陸吾吹走一個人」和「陸吾整局沒吹氣」一局只能拿一顆：分兩局拿"
+
 func _how_to() -> String:
-	return "陸吾只吹一口氣：先到先吹"
+	return "神獸陸吾只吹一口氣：吹第一個走到牠面前的人"
 
 ## 按 H 的說明卡「這一關」：規則（右邊）和兩層提示（左邊，輸 1 次、3 次才打開；後面那張比較直白）
 func _level_rule() -> String:

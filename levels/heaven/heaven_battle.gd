@@ -1268,3 +1268,10 @@ func _clear_off(target: Vector3, off: Vector3) -> Vector3:
 	return off * clampf(keep, 0.45, 1.0)
 
 const STALL_R := 2.3             # 攤子（含棚子）多寬
+
+## 過關卡的標題：用這一關第一個條件（例如「抵達南天門！」），不寫冰雪島的「企鵝救出來了！」
+func _card_title() -> String:
+	var list := _checklist()
+	if list.is_empty():
+		return "過關！"
+	return String(list[0].text) + "！"

@@ -234,7 +234,10 @@ func _record(path: String, events: Dictionary, track: Callable = Callable()) -> 
 	var cols := TutorialPopup.COLS
 	var rows := ceili(float(FRAMES) / cols)
 	var sheet := Image.create(TutorialPopup.FW * cols, TutorialPopup.FH * rows, false, Image.FORMAT_RGB8)
-	for k in imgs.size():
-		sheet.blit_rect(imgs[k], Rect2i(0, 0, TutorialPopup.FW, TutorialPopup.FH), Vector2i((k % cols) * TutorialPopup.FW, (k / cols) * TutorialPopup.FH))
+	# 播放的程式（tutorial_popup.gd、coach.gd）照影格表的「列數 × COLS」播，每一格都會播到：
+	# 40 格排成 7 列共 42 格，最後 2 格沒畫就是黑的，播到那裡畫面閃黑。空著的格子補上最後一張
+	for k in cols * rows:
+		var src: Image = imgs[mini(k, imgs.size() - 1)]
+		sheet.blit_rect(src, Rect2i(0, 0, TutorialPopup.FW, TutorialPopup.FH), Vector2i((k % cols) * TutorialPopup.FW, (k / cols) * TutorialPopup.FH))
 	sheet.save_jpg(ProjectSettings.globalize_path(path), 0.8)
 	print("[REC] ", path)

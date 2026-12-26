@@ -13,6 +13,10 @@ extends "res://scripts/ui/cutscene.gd"
 
 const NEXT_SCENE := "res://scenes/level_select.tscn"
 const TitleScreen := preload("res://scripts/ui/title_screen.gd")
+const Progress := preload("res://scripts/progress.gd")
+const Registry := preload("res://scripts/registry.gd")
+const FIRST_CHAPTER := "ice"          # 新存檔看完開場直接進這一章的第 1 關
+const Booth := preload("res://scripts/booth.gd")   # 攤位模式（--booth）：不經過標題和開場
 const WebPerf := preload("res://scripts/web_perf.gd")   # 效能小幫手（換場景不重編著色器、網頁版解析度和影子）
 const ENDING_SCENE := "res://levels/heaven/ending/ending.tscn"   # 結局動畫（隱藏按鍵 Shift＋E 直接播，展示用）
 const BARN_Z := 200.0
@@ -50,7 +54,25 @@ func _lines() -> Array:
 
 func _next_scene() -> String:
 	TitleScreen.mark_intro_seen()        # 看過（或跳過）開場劇情了：下次開遊戲按下開始就直接到農莊
+	# 評審：從開遊戲到第一片香蕉皮要 1.5～3 分鐘（開場 → 農莊 → 世界地圖 → 選島 → 選關），
+	# 攤位上一個人只有 3 分鐘。新存檔（冰羽踏雪第 1 關還沒過）看完開場就直接進第 1 關；
+	# 之後在關卡裡按 M 才會到農莊和世界地圖
+	var first := _first_stage()
+	if not first.is_empty() and not Progress.is_cleared(String(first.id)):
+		Engine.set_meta("next_scene", first.scene)
+		Engine.set_meta("stage_id", first.id)
+		return "res://scenes/loading.tscn"
 	return NEXT_SCENE
+
+## 冰羽踏雪（第一座島）的第 1 小關 {id, scene}；找不到就回傳空的（照舊去農莊）
+func _first_stage() -> Dictionary:
+	for ch in Registry.chapters():
+		if String(ch.id) != FIRST_CHAPTER:
+			continue
+		for st in ch.stages:
+			if int(st.n) == 1 and String(st.scene) != "":
+				return st
+	return {}
 
 ## 這個場景是專案的主場景，所以一開遊戲會先到這裡：還沒經過標題畫面就先轉過去
 ## （標題畫面掛在選關場景上；第一次玩按下開始才會回來播這段劇情）
@@ -64,6 +86,11 @@ func _ready() -> void:
 	var testing := "--autotest" in args
 	for a in args:
 		testing = testing or a.begins_with("--cutshots=")
+	if not testing and Booth.boot(get_tree()):
+		set_process(false)
+		set_process_unhandled_input(false)
+		WebPerf.shell_ready()            # 網頁版的載入畫面收掉
+		return
 	if not testing and TitleScreen.at_boot() and ResourceLoader.exists(NEXT_SCENE):
 		set_process(false)
 		set_process_unhandled_input(false)

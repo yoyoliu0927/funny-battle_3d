@@ -81,6 +81,15 @@ func _tutorial_steps() -> Array:
 func _tut_blown() -> bool:
 	return enemies.any(func(f): return float(f.data.get("blind_t", 0.0)) > 0.0)
 
+## 農夫錯開加入（做法見 island_battle.gd 的 _join_at）：離家豪最近的農夫3 照常，
+## 另外兩個開打後幾秒才注意到家豪，新手才有時間先學會飛、對著風車和滾石吹。
+## 什麼都不做的話那兩個人還是會一起圍上來、把家豪踢倒（levels/liuchiyu/tests/play.gd 量的：
+## 家豪第一次挨踢從開打 6.5 秒延到 10.9 秒、倒下從 11.5 秒延到 16.5 秒）
+const JOIN_AT := {"農夫1": 9.0, "農夫2": 9.0}
+
+func _join_at() -> Dictionary:
+	return JOIN_AT
+
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
 	return ["按住左鍵吹風：風不能直接吹人，要吹沙地、吹滾石、吹風車。"]
@@ -90,6 +99,10 @@ func _prepare_hint() -> String:
 
 func _win_line() -> String:
 	return "把河邊的枯樹吹倒當橋。"
+
+## 輸了的時候的提示：這一關只有風
+func _defeat_tip() -> String:
+	return "提示：風不能直接吹人。吹沙地讓下風處的農夫看不見，或把滾石、風車吹向農夫。"
 
 func _next_stage() -> int:
 	return 2
@@ -210,6 +223,7 @@ func _level_step_ended(dt: float) -> void:
 				ThunderItem.new()._bolt(self, tp)
 				world.lightning_strike(tp)
 				log_event("一道雷劈在枯樹上")
+				pop_word("劈啪！", tp, 7.0)
 				_closeup_t = CLOSEUP_HOLD
 				_show_bolt_hint()
 		elif _closeup:
@@ -244,6 +258,7 @@ func _step_gadgets(dt: float) -> void:
 				anim(f, "Death")
 				f.set_state("dead" if f.hp <= 0.0 else "down")
 				log_event("滾石撞倒%s（剩 %d）" % [f.name, ceili(f.hp)])
+				pop_word("碰！", f)
 		# 家豪站在路上也一樣會被撞
 		if bird.alive() and not _rock_hit.has(bird) and bird.air < 0.5 and flat_dist(bird.pos, cur) < ROCK_HIT:
 			_rock_hit.append(bird)
@@ -271,6 +286,7 @@ func _step_gadgets(dt: float) -> void:
 					f.set_state("dead")
 					anim(f, "Death")
 					log_event("風車的葉片砸倒%s" % f.name)
+					pop_word("碰！", f)
 					n += 1
 			if bird.alive() and bird.air < 0.5 and flat_dist(bird.pos, _wheel_land) <= WHEEL_CRUSH:
 				log_event("風車的葉片砸到家豪")

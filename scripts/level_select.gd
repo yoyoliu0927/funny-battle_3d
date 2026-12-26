@@ -4743,7 +4743,7 @@ func _paint_buttons(c: Control, u: float) -> void:
 	# ---- 世界地圖：一張摺起來的地圖；正在看地圖時按鈕是亮的
 	ctr += Vector2(-118.0 * u, 0)
 	_map_rect = Rect2(ctr - Vector2(48, 44) * u, Vector2(96, 88) * u)
-	_round_button(c, u, ctr, "M", "世界地圖", Color("ffe98a") if _map else PAPER, Color("d9b84a") if _map else PAPER_EDGE)
+	_round_button(c, u, ctr, "M", "去冒險" if (not _map and _is_hub(selected)) else "世界地圖", Color("ffe98a") if _map else PAPER, Color("d9b84a") if _map else PAPER_EDGE)
 	# ---- 時間：白天是太陽、晚上是月亮；下面掛現在幾點（點一下或按 T 打開時間面板）
 	if _tod_on:
 		var tc := ctr + Vector2(-118.0 * u, 0)
@@ -4803,7 +4803,8 @@ func _paint_keys(c: Control, u: float) -> void:
 		else:
 			items = [[["W", "A", "S", "D"], "開船"], [["Shift"], "加速"], [["H"], "汽笛"], [["P"], "自動航行"], [["Esc"], "回農莊"], [["M"], "世界地圖"]]
 	elif _zoom > 0.5:
-		items = [[["↑", "←", "↓", "→"], "選島"], [["H"], "推薦路線"], [["Esc"], "返回標題"]]
+		# 滑鼠也能點島（點一下選、再點一下登島）：評審看提示只寫方向鍵，以為只能用鍵盤
+		items = [[["↑", "←", "↓", "→"], "或用滑鼠點島"], [["H"], "推薦路線"], [["Esc"], "返回標題"]]
 	else:
 		# 島上：只教還沒用過的按鍵，用過一次那一格就收掉；全部用過整條就不見了。
 		# Enter 寫在泡泡上，這裡不重複（完整的說明在告示牌）；M 世界地圖一直留在最右邊
@@ -4822,8 +4823,9 @@ func _paint_keys(c: Control, u: float) -> void:
 			items = all                # 很久沒動（可能卡住了）：全部的提示叫回來，一動就又收掉
 		if _fishing.active or _dj.active or _journal.is_open():
 			return                     # 釣魚和手帳開著（它們有自己的按鍵提示）
-		# M 世界地圖是換島的入口：每座島上都一直留著（排在最右邊），不跟著「用過就收」
-		items.append([["M"], "世界地圖"])
+		# M 世界地圖是換島的入口：每座島上都一直留著（排在最右邊），不跟著「用過就收」。
+		# 在農莊寫「去冒險」：評審說第一次到農莊看不出要按什麼才會開始玩
+		items.append([["M"], "去冒險" if _is_hub(selected) else "世界地圖"])
 	var ks := 16.0 * u
 	var ts := 20.0 * u
 	var gap := 4.0 * u
@@ -5300,7 +5302,7 @@ func _arrow(d: Vector2) -> void:
 		_step(int(d.x))
 	elif not _busy():
 		_bump(Vector3(0, 0, d.y))
-		_show_toast("按 M 看世界地圖")
+		_show_toast("按 M 去冒險" if _is_hub(selected) else "按 M 看世界地圖")
 
 ## ← →：走到前一格／下一格（走路中再按一次：走到之後接著走）
 func _step(d: int) -> void:

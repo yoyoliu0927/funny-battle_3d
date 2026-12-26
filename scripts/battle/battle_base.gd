@@ -32,6 +32,8 @@ const ViewToggle := preload("res://scripts/battle/view_toggle.gd")
 const Registry := preload("res://scripts/registry.gd")
 const LoadingCard := preload("res://scripts/ui/loading_card.gd")   # 回地圖時先淡成黑（fade_to）
 const Progress := preload("res://scripts/progress.gd")
+const ResultCards := preload("res://scripts/ui/result_card.gd")   # 全遊戲同一種過關卡、失敗卡（照冰雪島的樣子）
+const Booth := preload("res://scripts/booth.gd")   # 攤位模式（--booth）：鎖 M／Esc、閒置自動示範
 const LEVEL_SELECT_SCENE := "res://scenes/level_select.tscn"
 
 # 家豪（每關都一樣）：3 顆心（6 點血），傷害照舊
@@ -148,6 +150,7 @@ var start_beside_hero := true  # 開場把幽靈放在家豪旁邊
 var view: ViewToggle
 # 過關後直接前往同一大關的下一小關（不用回選關地圖）；最後一小關照舊停在結算。關卡不要的話在 _level_setup() 設成 false
 var auto_next := true
+const COACH_RUN_SECONDS := 5.0   # 開打後左下角的道具提示卡留幾秒就收起來
 const NEXT_WAIT := 3.5          # 過關後等幾秒自動出發（這段時間按空白鍵立刻出發、按 R 留下來重玩）
 var _next_t := -1.0             # -1 = 沒有要自動出發
 var _next_info := {}           # 下一小關 {id, scene, title}
@@ -160,6 +163,8 @@ var _defeat_delay := -1.0
 var _defeat_layer: CanvasLayer
 var _defeat_label: Label
 var _defeat_detail: Label
+var _defeat_paper: Control         # 晚餐畫面底下的紙卡（scripts/ui/result_card.gd）
+var _win_paper: Control            # 過關卡的內容（放在 _summary_panel 裡）
 
 # ================================================================== 關卡可以覆寫
 
@@ -249,24 +254,35 @@ func _update_highlights(_path: PackedVector3Array, _on: bool) -> void:
 ## 教學不在這裡：道具第一次選到時，道具欄上方的當下提示會示範（見 _coach_begin）。
 ## 關卡可以覆寫（例如多加一行機關說明）；回傳好幾頁也可以，彈窗會照舊分頁。
 func _tutorial_pages() -> Array:
-	var ctl: Array = help_list().duplicate()
-	if use_view_toggle:
-		ctl.append(["Tab", "俯看全場"])
+	# 評審：說明卡一打開是 12 個按鍵的表，看不出這一關要做什麼。
+	# 改成「先一句話講這一關，再列這關會用到的 2～3 個鍵」；完整的按鍵表在暫停選單的「操作說明」
 	var lines: PackedStringArray = []
+	var goal := _goal_text()
+	if goal != "":
+		lines.append(goal)
 	var hero := _hero_logic_text().get_slice("\n", 0).strip_edges()
 	if hero != "":
 		lines.append(hero)
+	if not lines.is_empty():
 		lines.append("")
 	for i in items.size():
 		var it = items[i]
 		lines.append("%d  %s　%s" % [i + 1, it.name, Coach.first_sentence(String(it.tutorial))])
-	return [{"title": "操作", "controls": ctl, "body": "\n".join(lines)}]
+	# 鍵帽排在說明下面（"keys"），不放左邊的大框（"controls"）：只有 3 個鍵，放大框裡又是一個空框
+	return [{"title": "這一關", "keys": _key_rows(), "body": "\n".join(lines)}]
+
+## 說明卡上列的按鍵：只放這一關一定會用到的 2～3 個（其他的在暫停選單）。南方要飛的大關覆寫這個。
+## 一列 [鍵, 做什麼]；鍵寫 "LMB" 會畫成滑鼠左鍵的圖示
+func _key_rows() -> Array:
+	var rows: Array = [["LMB", "放道具"]]
+	if items.size() > 1:
+		rows.append(["1～%d" % items.size(), "換道具"])
+	rows.append(["Enter", "開始"])
+	return rows
 
 ## 「家豪會自己行動」那一頁的說明：不放神蹟時家豪怎麼決定要去哪
 func _hero_logic_text() -> String:
-	return "不用畫路線，家豪會自己往最近的目標衝過去。
-
-其他的，玩玩看就知道了。"
+	return "不用畫路線，家豪會自己往最近的目標衝過去。"
 
 ## 開場教學每一步的文字（預設用每個道具的 tutorial）
 func _tutorial_texts() -> Array:
@@ -291,6 +307,23 @@ func _goal_text() -> String:
 
 func _win_line() -> String:
 	return "過關！這場是你偷偷扳回來的。"
+
+## 過關卡最上面的標題（一句話，例如「森林保住了！」）
+func _win_title() -> String:
+	return "過關！"
+
+## 過關卡上的星星：[{text, got, fresh}]（got＝這一關累積拿到過、fresh＝這一局新拿到）。
+## 空的＝這一關沒有星星，過關卡只放標題和按鈕
+func _result_stars() -> Array:
+	return []
+
+## 過關卡上多一行說明（空字串＝不寫）。例如打贏後還能去拿的星星
+func _win_note() -> String:
+	return ""
+
+## 過關卡出來時，道具格、準心要不要留著（打贏後還要用道具的關卡回傳 true）
+func _win_keeps_hud() -> bool:
+	return false
 
 func _lose_line(left: int) -> String:
 	return "家豪倒下了…（還剩 %d 個敵人）" % left
@@ -343,6 +376,7 @@ func _ready() -> void:
 	# 做到了就收掉（見 _coach_begin）；完整的操作在 H 的速查卡
 	if show_tutorial:
 		_coach_begin()
+	Booth.attach(self)   # 攤位模式才會掛上（閒置計時、自動示範）
 
 func _ensure_actions() -> void:
 	var map := {"battle_start": [KEY_ENTER, KEY_KP_ENTER], "battle_reset": [KEY_R], "back_to_map": [KEY_M]}
@@ -588,12 +622,18 @@ func _end(result: String) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("battle_start"):
+		if phase == Phase.ENDED and outcome == "win" and _summary_panel and _summary_panel.visible:
+			_win_enter()   # 過關卡上寫的「下一關 ▶ Enter」（最後一關是「完成 ▶ Enter」＝回地圖）
+			return
 		start()
 		return
 	if event.is_action_pressed("battle_reset"):
 		reset()
 		return
 	if event.is_action_pressed("back_to_map"):
+		if Booth.on():
+			toast("試玩版：按 R 重來，過關按 Enter 下一關", 2.0)   # 攤位模式鎖住地圖
+			return
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		LoadingCard.fade_to(get_tree(), LEVEL_SELECT_SCENE)   # 先淡成黑：地圖要蓋一下子，畫面停住會以為沒按到
 		return
@@ -1825,7 +1865,9 @@ func _build_hud() -> void:
 	# 什麼時候要藏：結束後、關卡自己的教學在跑（tut_on）、速查卡開著（遊戲暫停中，所以由提示自己每幀問）
 	_coach.wanted = func() -> bool:
 		var own_tut: bool = has_method("tut_on") and bool(call("tut_on"))
-		return phase != Phase.ENDED and not own_tut and not (help_popup and help_popup.is_open())
+		# 開打後只留幾秒（評審：南方開打後左下角的道具卡一直擋著畫面）；準備階段照舊做到才收
+		var run_over: bool = phase == Phase.RUNNING and time > COACH_RUN_SECONDS
+		return phase != Phase.ENDED and not run_over and not own_tut and not (help_popup and help_popup.is_open())
 	layer.add_child(_coach)
 	# 對話框：放在快捷欄上方
 	_dialog = DialogBox.new()
@@ -2056,8 +2098,37 @@ func _queue_next_stage() -> void:
 func _show_next_countdown() -> void:
 	if _phase_label == null:
 		return
-	_phase_label.text = "勝利！%d 秒後前往「%s」　空白鍵立刻出發｜R 留下來重玩" % [maxi(ceili(_next_t - 0.5), 0), _next_info.title]
+	_phase_label.text = "勝利！%d 秒後前往「%s」　Enter 立刻出發｜R 重來" % [maxi(ceili(_next_t - 0.5), 0), _next_info.title]
 	_phase_label.visible = true
+
+## 下一小關的資料（最後一關回傳空的）
+func next_stage_info() -> Dictionary:
+	return _find_next_stage()
+
+## 過關後前往下一關：借用自動出發的轉場（最後半秒淡出、換到讀取畫面再載下一關）。
+## 沒有下一關、已經在出發了、還沒過關都回傳 false
+func go_next_stage() -> bool:
+	if phase != Phase.ENDED or outcome != "win":
+		return false
+	if _next_t >= 0.0:
+		_next_t = minf(_next_t, 0.5)   # 正在倒數：立刻出發
+		return true
+	_next_info = next_stage_info()
+	if _next_info.is_empty():
+		return false
+	_next_t = 0.5
+	_next_space = true
+	return true
+
+## 過關卡上按 Enter：有下一關就出發，最後一關就回地圖
+func _win_enter() -> void:
+	if Booth.on() and Booth.is_last(stage_id) and has_node("Booth"):
+		get_node("Booth").thanks_and_restart()   # 攤位路線走完：謝謝試玩、換下一位
+		return
+	if go_next_stage():
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	LoadingCard.fade_to(get_tree(), LEVEL_SELECT_SCENE)
 
 func _tick_next_stage(dt: float) -> void:
 	if _next_t < 0.0:
@@ -2201,6 +2272,18 @@ func _update_bars(dt: float) -> void:
 		_hearts.hp = maxf(bird.hp, 0.0)
 	if _start_btn:
 		_start_btn.visible = show_start_button and phase == Phase.PREPARE and not defeat_shown
+	var card_up: bool = phase == Phase.ENDED and _summary_panel != null and _summary_panel.visible
+	if _pause_btn:
+		# 結算卡在右上角：暫停鈕會壓住卡片的標題和鍵帽（評審抓到的），結算時先收起來；Esc／P 照樣開得了選單
+		_pause_btn.visible = not card_up
+	if _enemy_col:
+		_enemy_col.visible = not card_up      # 右上角的敵人頭像列也會被過關卡蓋住一半（評審），一起收起來
+	# 過關卡出來時，準心、道具格、家豪的愛心也淡掉（評審：過關畫面還留著準心和道具格，像還沒結束）。
+	# 用透明度不用 visible：準心的顯示還有俯看、各關自己在管，不跟它們搶
+	var a := 0.0 if (card_up and not _win_keeps_hud()) else 1.0
+	for c in [crosshair, _hotbar, _hero_card]:
+		if c and (c as CanvasItem).modulate.a != a:
+			(c as CanvasItem).modulate.a = a
 	for f in all_fighters():
 		var head: Vector3 = f.pos + Vector3(0, f.air + f.bar_y, 0)
 		var show: bool = show_float_bars and not camera.is_position_behind(head) and (f.alive() or phase == Phase.ENDED)
@@ -2223,19 +2306,21 @@ func _update_phase_label() -> void:
 			_phase_label.text = ""      # 結果交給結算／輸了的畫面，上面不再重複
 	_phase_label.visible = _phase_label.text != ""
 
+## 結算：過關是右上角的筆記紙卡（scripts/ui/result_card.gd，全遊戲同一種）；
+## 輸了的時候這張不會顯示（_end 會收起來），改看晚餐畫面（_show_defeat）
 func _show_summary() -> void:
-	var lines: PackedStringArray = []
-	if outcome == "win":
-		lines.append(_win_line())
-	else:
-		lines.append(_lose_line(enemies_left()))
-	lines.append("")
-	lines.append("歷次嘗試：")
-	for a in attempts.slice(maxi(attempts.size() - 5, 0)):
-		lines.append("  #%d　%s（%.1f 秒）" % [a.num, "勝" if a.outcome == "win" else "敗，剩 %d 個敵人" % a.left, a.time])
-	lines.append("")
-	lines.append("R 重試　M 地圖")
-	_summary_label.text = "\n".join(lines)
+	if _win_paper and is_instance_valid(_win_paper):
+		_win_paper.queue_free()
+	_win_paper = null
+	if outcome != "win":
+		_summary_label.text = _lose_line(enemies_left())
+		_summary_label.visible = true
+		_summary_panel.visible = true
+		return
+	_summary_label.visible = false
+	ResultCards.skin(_summary_panel)
+	_win_paper = ResultCards.win_content(_win_title(), _result_stars(), not next_stage_info().is_empty(), _win_note())
+	_summary_panel.add_child(_win_paper)
 	_summary_panel.visible = true
 
 # ================================================================== 暫停選單（Esc）
@@ -2252,7 +2337,7 @@ func _build_pause() -> void:
 	pause_menu.stage_root = get_parent()
 	pause_menu.player = player
 	pause_menu.help_rows = help_list
-	pause_menu.hotkey = not "--autotest" in OS.get_cmdline_user_args()
+	pause_menu.hotkey = not "--autotest" in OS.get_cmdline_user_args() and not Booth.on()   # 攤位模式鎖住 Esc（選單裡能回地圖）
 	pause_menu.picked.connect(_on_pause_picked)
 	add_child(pause_menu)
 	if pause_menu.hotkey and _hud_layer:
@@ -2324,28 +2409,10 @@ func _build_defeat() -> void:
 	_defeat_layer.layer = 6
 	_defeat_layer.visible = false
 	add_child(_defeat_layer)
-	var band := ColorRect.new()
-	band.color = Color(0.11, 0.14, 0.2)
-	band.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	band.anchor_top = 0.82
-	band.offset_top = 0
-	_defeat_layer.add_child(band)
-	var box := VBoxContainer.new()
-	box.set_anchors_preset(Control.PRESET_FULL_RECT)
-	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 6)
-	band.add_child(box)
-	var big := UIStyle.ls(34, Color(1, 0.96, 0.86))
-	_defeat_label = Label.new()
-	_defeat_label.label_settings = big
-	_defeat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_defeat_label)
-	var small := UIStyle.ls(19, Color(1, 0.96, 0.86, 0.85))
-	_defeat_detail = Label.new()
-	_defeat_detail.label_settings = small
-	_defeat_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_defeat_detail)
 
+## 輸了：晚餐畫面＋底下一張筆記紙（標題、一行提示、「重來 ▶ R」「M 地圖」），全遊戲同一種。
+## 各大關只換 _defeat_title()、_defeat_tip()。
+## 卡片每次重做；_defeat_label／_defeat_detail 指向卡片裡的標題和提示（舊的關卡覆寫會用到）
 func _show_defeat() -> void:
 	defeat_shown = true
 	defeat_room.visible = true
@@ -2355,8 +2422,14 @@ func _show_defeat() -> void:
 	if main_hud:
 		main_hud.visible = false
 	_preview.visible = false
-	_defeat_label.text = _defeat_title()
-	_defeat_detail.text = "第 %d 次嘗試　｜　撐了 %.1f 秒　｜　還剩 %d 個敵人\n%s\nR 重試　｜　M 回到地圖" % [attempts.size(), time, enemies_left(), _defeat_tip()]
+	if _defeat_paper and is_instance_valid(_defeat_paper):
+		_defeat_paper.queue_free()
+	# 提示只取第一行（有的關卡在後面接了星星的文字版）
+	_defeat_paper = ResultCards.defeat_card(_defeat_title(), _defeat_tip().get_slice("\n", 0).strip_edges())
+	_defeat_layer.add_child(_defeat_paper)
+	ResultCards.place_bottom(_defeat_paper)
+	_defeat_label = _defeat_paper.find_child("Title", true, false) as Label
+	_defeat_detail = _defeat_paper.find_child("Tip", true, false) as Label
 	_defeat_layer.visible = true
 
 func _hide_defeat() -> void:

@@ -1,0 +1,337 @@
+extends SceneTree
+## 霧山楓燃畫面提示的自動檢查（不開視窗，只檢查程式的狀態，看不到實際畫面）：
+##   Godot --headless --audio-driver Dummy --path . -s res://levels/liuchiyu/tests/ui_check.gd
+## 檢查：
+##   - 打贏第一小關的那一刻：「過關」那顆星馬上亮、畫面上方跳出「過關！」
+##   - 道具介紹是畫面下方的字幕：開打之後照樣自己一行一行換完，不用按鍵、戰局照常在跑
+##   - 第三小關豪王登場：特寫自己結束、四句台詞自己換完，不用按 Enter
+##   - 準心指著人變成紅色 ✕；家豪在畫面外面的時候畫面邊上有箭頭
+##   - 輸了的提示不會講到「飼料」（這個大關沒有飼料）
+## 全部通過印出 LIUCHIYU UI: ALL PASS，結束代碼是 0。
+
+const DT := 1.0 / 60.0
+
+var bt
+var fails := 0
+
+func _initialize() -> void:
+	_go.call_deferred()
+
+func _check(name: String, ok: bool, detail := "") -> void:
+	if not ok:
+		fails += 1
+	print("[%s] %s %s" % ["PASS" if ok else "FAIL", name, detail])
+
+func _clear_meta() -> void:
+	for key in ["liuchiyu_goals", "liuchiyu_stars", "liuchiyu_isle", "liuchiyu_new_item", "liuchiyu_intro_gifts",
+			"liuchiyu_night", "liuchiyu_cam", "next_scene"]:
+		if Engine.has_meta(key):
+			Engine.remove_meta(key)
+	Engine.set_meta("stage_id", "")        # 不寫玩家存檔
+
+func _load(n: int) -> void:
+	change_scene_to_file("res://levels/liuchiyu/stage_%d/stage.tscn" % n)
+	for i in 6:
+		await process_frame
+	bt = current_scene.get_node("Battle")
+	bt.set_physics_process(false)
+	bt.set_process(false)
+	bt._coach = null        # 道具欄上方的當下提示不用（stage_id 是空的，它記「學會了沒」的名字會不合法、一直印錯誤）
+	bt.reset()
+
+func _tick(n := 1) -> void:
+	for i in n:
+		bt._physics_process(DT)
+		bt._process(DT)
+
+func _go() -> void:
+	await _stage1()
+	await _stage2_gift()
+	await _stage3()
+	await _tips()
+	print("LIUCHIYU UI: %s" % ("ALL PASS" if fails == 0 else "FAILED (%d)" % fails))
+	quit(fails)
+
+func _stage1() -> void:
+	_clear_meta()
+	await _load(1)
+	var vs: Vector2 = bt.get_viewport().get_visible_rect().size
+	# 左上角清單的標題跟森林、要塞一樣叫「目標」
+	_tick()
+	var title = bt._star_rows.get_child(0) if bt._star_rows and bt._star_rows.get_child_count() > 0 else null
+	_check("左上角清單的標題是「目標」", title != null and String(title.text) == "目標")
+	# 說明卡的鍵：第一小關的風和夜晚由新手引導帶著做（stage_1 的 _tutorial_steps()），不再播字幕，所以一進來就列右鍵
+	_check("說明卡一開始就列右鍵和 C", _has_key(bt._key_rows(), "右鍵") and _has_key(bt._key_rows(), "C") and bt._night_shown)
+	_check("只有一個神蹟的時候說明卡不列換神蹟的鍵", not _has_key(bt._key_rows(), "1～"))
+	_tick(30)
+	_check("第一小關不再播風和夜晚的字幕（引導會教）", not bt._gift_playing() and bt._gift_queue.is_empty())
+	var steps: Array = bt._tutorial_steps()
+	_check("引導教了夜晚和風", steps.any(func(st): return st.get("key", "") == "rmb_hold") and steps.any(func(st): return st.get("item", "") == "wind"))
+	# 開打之後也不會有介紹跳出來打斷
+	var t := 0.0
+	bt.start()
+	while t < 12.0 and bt.phase == bt.Phase.RUNNING:
+		_tick()
+		t += DT
+		if bt._gift_playing():
+			break
+	_check("開打之後不會有介紹在打架中跳出來", not bt._gift_playing(), "（看了 %.1f 秒）" % t)
+	# 準心：開打後指著農夫 → 紅色 ✕；指著空地 → 一般的圈
+	bt.reset()
+	bt.start()
+	var f = bt.enemies[0]
+	bt._aim_camera(f.pos + Vector3(0.0, 2.5, 7.0), f.pos + Vector3(0.0, 1.0, 0.0))
+	_tick()
+	_check("準心指著農夫變成紅色 ✕", bt._aim_mark != null and bt._aim_mark.blocked)
+	bt._aim_camera(Vector3(0.0, 6.0, 20.0), Vector3(0.0, 0.0, 24.0))
+	_tick()
+	_check("準心指著沒有人的地方不是 ✕", bt._aim_mark != null and not bt._aim_mark.blocked)
+	# 家豪在畫面外：鏡頭背對他
+	var b: Vector3 = bt.bird.pos
+	bt._aim_camera(b + Vector3(0.0, 3.0, 4.0), b + Vector3(0.0, 1.0, 14.0))
+	_tick()
+	_check("家豪在畫面外時邊上有箭頭", bt._aim_mark != null and bt._aim_mark.arrow_on)
+	bt._aim_camera(b + Vector3(0.0, 3.0, 8.0), b + Vector3(0.0, 0.5, 0.0))
+	_tick()
+	_check("看得到家豪時沒有箭頭", bt._aim_mark != null and not bt._aim_mark.arrow_on)
+	# 偷襲：被偷襲的人頭上跳漫畫字（共用的 2D 爆炸框，scripts/ui/comic_pop.gd），底下不再一行小字。
+	# 漫畫字自己照真的畫面時間淡掉；前面一口氣跑的那十幾秒戰局跳出來的字，先等它們收掉
+	await create_timer(1.6).timeout
+	bt._sneak(bt.enemies[1])
+	var pop = _pop_of("偷襲！")
+	_check("偷襲的時候跳「偷襲！」漫畫字（2D 爆炸框）", pop != null and pop.c is Control and pop.c.get_parent() is CanvasLayer and pop.who == bt.enemies[1])
+	_check("「偷襲！」不再是底下的小字", bt._note_label == null or not bt._note_label.visible or bt._note_label.text != "偷襲！")
+	bt._sneak(bt.enemies[1])
+	var same := 0
+	for e3 in bt._pops:
+		if is_instance_valid(e3.c) and e3.text == "偷襲！":
+			same += 1
+	_check("同一個人頭上同一個字不會疊兩個", same == 1)
+	await create_timer(1.6).timeout        # 漫畫字自己算時間（真的畫面時間），等它淡掉
+	_check("漫畫字過一下就收掉", _pop_of("偷襲！") == null)
+	# 對話框：家豪在畫面下半部、在對話框那一段的時候，對話框移到上面
+	var bp: Vector3 = bt.bird.pos
+	bt._aim_camera(bp + Vector3(0.0, 3.0, 8.0), bp + Vector3(0.0, 4.5, 0.0))        # 往家豪上面看：他在畫面下方
+	var hs: Vector2 = bt.camera.unproject_position(bp + Vector3(0.0, 1.3, 0.0))
+	bt._dlg_hold = 0.0
+	_tick()
+	_check("家豪在畫面下方時對話框移到上面", hs.y > vs.y * bt.DLG_LOW and bt._dlg_top and bt._dialog.anchor_top == 0.0, "（家豪的頭在畫面高度的 %.0f%%）" % (hs.y / vs.y * 100.0))
+	bt._aim_camera(bp + Vector3(0.0, 8.0, 7.0), bp + Vector3(0.0, -2.0, 0.0))       # 往家豪下面看：他在畫面上方
+	_tick(int((bt.DLG_HOLD + 0.1) / DT))
+	_check("家豪回到畫面上方時對話框移回下面", not bt._dlg_top and bt._dialog.anchor_top == 1.0)
+	# 開打中：擋在鏡頭前面很近的那一棵樹先藏起來，不擋了再放回去
+	var w0 = bt.world
+	var tree = null
+	for k in w0._occ:
+		for o in w0._occ[k]:
+			if int(o[4]) >= 0 and int(o[4]) < w0.ROCK_ID and float(o[1]) < 1.5 and float(o[3]) - float(o[2]) > 5.0:
+				tree = o
+				break
+		if tree != null:
+			break
+	if tree != null:
+		var tc: Vector2 = tree[0]
+		var away2 := (tc - Vector2(bp.x, bp.z)).normalized()
+		var cam_at := Vector3(tc.x + away2.x * 3.0, float(tree[2]) + 2.0, tc.y + away2.y * 3.0)
+		bt._aim_camera(cam_at, bp + Vector3(0.0, 0.6, 0.0))
+		bt._hide_t = 0.0
+		bt._tick_hide_near(DT)
+		# （沒有畫面的時候 MultiMesh 的資料讀不回來，所以只看它記的「藏了哪幾個」，看不到真的縮成一點）
+		var hid: Array = w0.hidden_occluders()
+		_check("開打中，擋在鏡頭前面最近的那棵樹藏起來", not hid.is_empty() and int(hid[0]) == int(tree[4]), "（藏了 %s）" % str(hid))
+		bt._aim_camera(bp + Vector3(0.0, 9.0, 0.5), bp)
+		bt._hide_t = 0.0
+		bt._tick_hide_near(DT)
+		_check("不擋了就放回去", w0.hidden_occluders().is_empty())
+	# 星星：第一小關的第二顆是「用沙子讓農夫看不見」，跟過關分開
+	_check("第一小關第二顆星是用神蹟做到的事", String(bt._stage_goals()[1][0]) == "用沙子讓農夫看不見" and not bt._stage_goals()[1][1])
+	# 沙子：一陣沙吹到三個人，台詞只說一次；「看不見！」也只跳一個（同一個字不重複）
+	bt.reset()
+	bt.start()
+	_tick()
+	var said := 0
+	for e in bt.enemies:
+		if bt._dialog:
+			bt._dialog.text = ""
+		bt.on_blinded(e)
+		if bt._dialog and bt._dialog.text != "":
+			said += 1
+	var blind_pops := 0
+	for e2 in bt._pops:
+		if is_instance_valid(e2.c) and e2.text == "看不見！":
+			blind_pops += 1
+	_check("一陣沙吹到好幾個人，台詞只說一次", said == 1, "（說了 %d 次）" % said)
+	# 第 5 輪評審之後：同一個字畫面上只留一個（scripts/ui/comic_pop.gd），三個人一起中招只跳一次「看不見！」
+	_check("被沙子吹到時跳一個「看不見！」（同一個字不重複）", blind_pops == 1, "（%d 個）" % blind_pops)
+	_check("沙子吹到農夫就拿到第二顆星（跟過關分開）", bt.goal_done(1, "feat") and not bt.goal_done(1, "clear") and bt._stage_goals()[1][1])
+	_tick(int((bt.SAND_SAY_GAP + 0.2) / DT))
+	var first_line: String = bt.SAND_LINES[0]
+	bt._dialog.text = ""
+	bt.on_blinded(bt.enemies[0])
+	_check("隔一陣子再吹到，換一種說法", bt._dialog.text != "" and not bt._dialog.text.ends_with(first_line), "（%s）" % bt._dialog.text)
+	# 沙：少少幾十道細長、深一點的沙流，順著飛的方向拉長
+	bt._sand_burst(bt._sand[0], Vector3(1, 0, 0))
+	var ps: CPUParticles3D = null
+	for c in bt.fx_root.get_children():
+		if c is CPUParticles3D and c.mesh == bt._sand_mesh:
+			ps = c
+	var bm := bt._sand_mesh as BoxMesh
+	_check("沙是少量、細長、順著飛的方向的沙流", ps != null and ps.amount <= 60 and bm != null and bm.size.y >= bm.size.x * 8.0 and ps.particle_flag_align_y)
+	_check("沙的顏色看得出來（不是淡到看不見的白）", ps != null and ps.color_ramp.get_color(0).a >= 0.8 and ps.color_ramp.get_color(0).v < 0.8)
+	# 擋視線：一棵樹正中間穿過去要算擋住；從家豪正上方往下看不算
+	var w = bt.world
+	var occ = null
+	for k in w._occ:
+		for o in w._occ[k]:
+			if float(o[3]) - float(o[2]) > 4.0 and float(o[1]) < 1.5:
+				occ = o
+				break
+		if occ != null:
+			break
+	if occ != null:
+		var c2: Vector2 = occ[0]
+		var y: float = (float(occ[2]) + float(occ[3])) * 0.5
+		_check("視線穿過樹幹算擋住", w.view_blocked(Vector3(c2.x - 5.0, y, c2.y), Vector3(c2.x + 5.0, y, c2.y)))
+	_check("從家豪正上方看不算擋住", not w.view_blocked(bt.bird.pos + Vector3(0, 9, 0.5), bt.bird.pos + Vector3(0, 0.6, 0)))
+	# 打贏：所有農夫倒下的那一刻
+	bt.reset()
+	bt.start()
+	_tick(5)
+	for e in bt.enemies:
+		e.hp = 0.0
+		e.set_state("dead")
+	_tick(2)
+	_check("第一小關打贏了", bt._won())
+	_check("打贏的那一刻「過關」星星就亮", bt.goal_done(1, "clear") and bt._stage_goals()[0][1])
+	_check("打贏的那一刻跳出「過關！」", bt._win_layer != null and bt._win_layer.visible)
+	_tick(int((bt.WIN_BANNER_TIME + 0.3) / DT))
+	_check("「過關！」幾秒後自己收掉", bt._win_layer != null and not bt._win_layer.visible)
+	_check("第一小關的「過關」只有一個（沒有共用的結算卡）", not bt._summary_panel.visible)
+	_check("打贏之後才介紹夜晚", bt._night_shown)
+	await create_timer(1.3).timeout        # 雷的烏雲是用計時器收掉的：等它收完再換場景
+
+func _has_key(rows: Array, key: String) -> bool:
+	for r in rows:
+		if String(r[0]).begins_with(key):
+			return true
+	return false
+
+func _pop_of(text: String):
+	for e in bt._pops:
+		if is_instance_valid(e.c) and e.text == text:
+			return e
+	return null
+
+## 第二小關一進來介紹「雷」：字幕講到一半按 Enter 就是開打（以前 Enter 會被拿去跳過介紹卡）
+func _stage2_gift() -> void:
+	_clear_meta()
+	Engine.set_meta("liuchiyu_new_item", "thunder")
+	await _load(2)
+	_tick(10)
+	_check("第二小關介紹新的神蹟「雷」", bt._gift_playing() and bt._gift_name != null and bt._gift_name.text == "新的神蹟：雷")
+	var ev := InputEventAction.new()
+	ev.action = "battle_start"
+	ev.pressed = true
+	bt._input(ev)
+	bt._unhandled_input(ev)
+	_check("介紹中按 Enter 直接開打", bt.phase == bt.Phase.RUNNING)
+	_tick(10)
+	_check("開打後介紹照樣講完（不停住）", bt._gift_playing() and bt.time > 0.1)
+
+func _stage3() -> void:
+	_clear_meta()
+	await _load(3)
+	bt.start()
+	for e in bt.enemies:
+		if e.kind != "knight":
+			e.hp = 0.0
+			e.set_state("dead")
+	var knight = null
+	for e in bt.enemies:
+		if e.kind == "knight":
+			knight = e
+	var t := 0.0
+	while not knight.data.get("landed", false) and t < 10.0:
+		_tick()
+		t += DT
+	_check("豪王從飛機上跳下來", knight.data.get("landed", false), "（%.1f 秒）" % t)
+	var landed_t := t
+	var cut_end := -1.0
+	var moved := 0.0                       # 特寫結束到台詞說完之間，豪王走了多遠
+	var last: Vector3 = knight.pos
+	while t < landed_t + 12.0 and bt.phase == bt.Phase.RUNNING:
+		_tick()
+		t += DT
+		if cut_end < 0.0 and bt._boss_cut < 0.0:
+			cut_end = t - landed_t
+		if cut_end >= 0.0:
+			moved += bt.flat_dist(knight.pos, last)
+		last = knight.pos
+		if bt._boss_line >= bt.BOSS_LINES.size() and not bt._boss_talking():
+			break
+	_check("豪王登場的特寫自己結束", cut_end >= 0.0 and cut_end <= bt.BOSS_CUT_TIME + 0.2, "（%.1f 秒）" % cut_end)
+	_check("四句台詞不用按 Enter 自己說完", bt._boss_line >= bt.BOSS_LINES.size() and not bt._boss_talking(), "（%.1f 秒）" % (t - landed_t))
+	_check("台詞還在說的時候戰局照常在跑（豪王會走過來）", moved > 1.0, "（走了 %.1f 公尺）" % moved)
+	# 豪王的臉：對話框、右上角敵人欄都是頭盔騎士（不是草帽農夫、不是共用的高帽老闆）
+	_check("豪王有自己的頭像", knight.portrait != null and knight.portrait != bt._make_farmer_portrait())
+	var face_ok := false
+	for row in bt._enemy_rows:
+		if row.fighter == knight:
+			face_ok = row.face.portrait == knight.portrait
+	_check("右上角敵人欄的豪王是頭盔騎士", face_ok)
+	bt._sand_said_t = -100.0
+	bt.on_blinded(knight)
+	_check("豪王被沙子吹到說自己的台詞", bt._dialog.portrait == knight.portrait and bt._dialog.text.contains("頭盔"), "（%s）" % bt._dialog.text)
+	# 第三小關的第二顆星：用沙子讓豪王看不見；他會站著不動
+	_check("豪王被沙子吹到就拿到第二顆星", bt.goal_done(3, "feat") and String(bt._stage_goals()[1][0]) == "用沙子讓豪王看不見")
+	var kp: Vector3 = knight.pos
+	knight.data["blind_t"] = 2.0
+	_tick(30)
+	_check("看不見的豪王站著不動、不打人", bt.flat_dist(knight.pos, kp) < 0.05 and knight.state == "blind")
+	_tick(int(2.0 / DT))
+	_check("豪王的眼睛會好（頭上的紅葉子不會一直轉）", knight.data.get("blind_t", 0.0) <= 0.0 and knight.state != "blind")
+	# 最後一關：打贏之後才拿到星星，過關卡要重做（第三顆星要亮）
+	knight.hp = 0.0
+	knight.set_state("dead")
+	_tick(2)
+	_check("第三小關打贏了", bt._won())
+	var before = bt._win_paper
+	var stars_before: Array = bt._result_stars()
+	bt._collect_star(false)
+	_tick()
+	var stars_after: Array = bt._result_stars()
+	_check("拿到星星之後過關卡重做、第三顆星亮", not stars_before[2].got and stars_after[2].got and bt._win_paper != before and bt._summary_panel.visible)
+	await _stage3_fetch()
+
+## 最後一關打贏的時候家豪要去拿星星（石頭路已經接好）：這段時間不出過關卡、按 Enter 不會離開，拿到之後才出卡片
+func _stage3_fetch() -> void:
+	_clear_meta()
+	await _load(3)
+	bt.start()
+	_tick()
+	bt._bridge.clear()
+	bt._bridge.append(bt.ground(bt.bird.pos))
+	bt._bridge.append(bt.ground(bt._lake_center()))
+	for e in bt.enemies:
+		e.hp = 0.0
+		e.set_state("dead")
+	_tick(2)
+	_check("最後一關打贏、家豪去拿星星的時候先不出過關卡", bt._won() and not bt._summary_panel.visible and bt._card_wait)
+	var ev := InputEventAction.new()
+	ev.action = "battle_start"
+	ev.pressed = true
+	bt._unhandled_input(ev)
+	_check("這時候按 Enter 不會離開", bt.is_inside_tree() and bt._won())
+	var t := 0.0
+	while not bt._summary_panel.visible and t < 20.0:
+		_tick()
+		t += DT
+	_check("拿到星星（小特寫播完）之後才出過關卡，第三顆星亮", bt._summary_panel.visible and bt._star_done and bt._result_stars()[2].got, "（等了 %.1f 秒）" % t)
+	await create_timer(1.3).timeout
+
+func _tips() -> void:
+	for n in [1, 2, 3]:
+		_clear_meta()
+		await _load(n)
+		var tip: String = bt._defeat_tip()
+		_check("第%d小關輸了的提示不講飼料" % n, not tip.contains("飼料") and tip != "", "（%s）" % tip)

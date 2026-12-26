@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 352" width="350" height="352">
+  <g stroke="#3b2a20" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- 鼓（坐的地方） -->
+    <path d="M92 262 L92 318 Q175 342 258 318 L258 262 Z" fill="#c8453a"/>
+    <path d="M110 268 L130 326 M150 272 L160 332 M200 272 L190 332 M240 268 L220 326" fill="none" stroke="#f3d9a0" stroke-width="5"/>
+    <ellipse cx="175" cy="262" rx="83" ry="18" fill="#efe2c4"/>
+    <!-- 外套下襬垂在鼓上 -->
+    <path d="M118 214 Q100 262 106 292 L146 288 L150 236 Z" fill="#2c4a8a"/>
+    <path d="M232 214 Q250 262 244 292 L204 288 L200 236 Z" fill="#2c4a8a"/>
+    <!-- 腿：白褲子、黑長靴 -->
+    <path d="M140 246 L128 292 L156 296 L170 250 Z" fill="#f6f1e4"/>
+    <path d="M210 246 L222 292 L194 296 L180 250 Z" fill="#f6f1e4"/>
+    <path d="M124 286 L118 336 Q132 344 152 338 L160 290 Z" fill="#2a2522"/>
+    <path d="M226 286 L232 336 Q218 344 198 338 L190 290 Z" fill="#2a2522"/>
+    <path d="M112 338 Q132 350 156 340" fill="none"/>
+    <path d="M238 338 Q218 350 194 340" fill="none"/>
+    <!-- 身體：藍外套、白背心 -->
+    <path d="M132 150 Q175 136 218 150 L236 252 Q175 266 114 252 Z" fill="#2c4a8a"/>
+    <path d="M160 152 L175 238 L190 152 Q175 146 160 152 Z" fill="#f6f1e4"/>
+    <circle cx="168" cy="190" r="3" fill="#e0b13a" stroke-width="2"/>
+    <circle cx="170" cy="210" r="3" fill="#e0b13a" stroke-width="2"/>
+    <!-- 金色肩章 -->
+    <path d="M118 158 Q132 144 150 152 L146 166 Q130 166 118 158 Z" fill="#e8b83c"/>
+    <path d="M232 158 Q218 144 200 152 L204 166 Q220 166 232 158 Z" fill="#e8b83c"/>
+    <!-- 右手垂下來（無力） -->
+    <path d="M226 162 Q250 210 246 250" fill="none" stroke-width="22"/>
+    <path d="M226 162 Q250 210 246 250" fill="none" stroke="#2c4a8a" stroke-width="12"/>
+    <circle cx="246" cy="258" r="11" fill="#f6c7a0"/>
+    <!-- 左手撐著臉 -->
+    <path d="M126 164 Q108 214 140 226 Q160 214 158 170" fill="none" stroke-width="22"/>
+    <path d="M126 164 Q108 214 140 226 Q160 214 158 170" fill="none" stroke="#2c4a8a" stroke-width="12"/>
+    <!-- 頭（往下垂） -->
+    <g transform="rotate(14 178 128)">
+      <circle cx="178" cy="128" r="36" fill="#f6c7a0"/>
+      <!-- 瞇著的眼睛、往下彎的嘴 -->
+      <path d="M160 132 Q166 136 172 132" fill="none" stroke-width="4"/>
+      <path d="M186 132 Q192 136 198 132" fill="none" stroke-width="4"/>
+      <path d="M170 150 Q179 144 188 150" fill="none" stroke-width="4"/>
+      <!-- 雙角帽 -->
+      <path d="M126 104 Q140 66 178 70 Q216 66 230 104 Q178 94 126 104 Z" fill="#2a2522"/>
+      <path d="M126 104 Q178 94 230 104" fill="none" stroke="#e8b83c" stroke-width="4"/>
+      <circle cx="178" cy="86" r="9" fill="#ffffff"/>
+      <circle cx="178" cy="86" r="4" fill="#c8453a" stroke-width="2"/>
+    </g>
+    <!-- 撐著臉的手 -->
+    <circle cx="150" cy="168" r="12" fill="#f6c7a0"/>
+  </g>
+  <!-- 嘆氣的煙、汗滴 -->
+  <g fill="none" stroke="#7d8aa6" stroke-width="5" stroke-linecap="round">
+    <path d="M232 150 Q250 140 246 128 Q262 128 262 114"/>
+  </g>
+  <path d="M106 120 Q100 134 106 140 Q114 134 106 120 Z" fill="#8fd0ff" stroke="#3b2a20" stroke-width="3"/>
+</svg>

@@ -25,11 +25,8 @@ const LOCK := ["windup", "recover", "stagger", "down", "getup", "slip", "startle
 const Models := preload("res://levels/forest/items/models.gd")
 const DoGuide := preload("res://levels/forest/do_guide.gd")
 const IconOverlay := preload("res://levels/forest/icon_overlay.gd")
-const ResultCard := preload("res://levels/forest/result_card.gd")
 const HeroView := preload("res://levels/forest/hero_view.gd")
 const PhotoInset := preload("res://levels/forest/photo_inset.gd")
-var _result_card: Control
-var _defeat_card: Control
 const ForestSfx := preload("res://levels/forest/forest_sfx.gd")
 const WebPerf := preload("res://scripts/web_perf.gd")   # 共用的畫質小幫手（只用來叫它合成時先不要算 FPS，見 _hold_fps_watch）
 const MUSIC_DB := {"bgm_plan": -14.0, "bgm_run": -13.0}
@@ -181,14 +178,14 @@ func _level_setup() -> void:
 	world.add_child(_cut_cam)
 	var hint := get_node_or_null("../HUD/Hint") as Label
 	if hint:
-		hint.text = "滑鼠轉視角、準心對地面｜左鍵 放下｜WASD 移動｜空白 上升｜Shift 下降｜數字鍵／滾輪 選道具｜Enter 開始｜R 重試｜M 地圖｜T 再看教學"
+		hint.text = "滑鼠轉視角、準心對地面｜左鍵 放下｜WASD 移動｜空白 上升｜Shift 下降｜數字鍵／滾輪 選道具｜Enter 開始｜R 重來｜M 地圖｜T 再看教學"
 		_plain_dark(hint)
 	_build_goals()
 	_cover_hotbar_stickers.call_deferred()   # 道具欄是 _level_setup 之後才建的
 	if wind_on:
 		_build_wind()
 	_setup_audio()
-	auto_next = false                        # 過關後不自動出發，按空白鍵才去下一關（見 go_next_stage）
+	auto_next = false                        # 過關後不自動出發，按 Enter（或空白鍵）才去下一關（共用的 go_next_stage）
 	if not _tutorial_steps().is_empty():
 		show_tutorial = false            # 有自己的教學：開場不跳共用的教學彈窗（按 H 還是看得到）
 		_start_tut.call_deferred()       # HUD 都建好之後才開始
@@ -433,7 +430,7 @@ func _set_tut_step(i: int) -> void:
 		pause_menu.hotkey = tutorial_step < 0
 
 func _input(event: InputEvent) -> void:
-	# T 再看教學、過關後空白鍵前往下一關（共用的 _unhandled_input 不覆寫）
+	# T 再看教學、過關後空白鍵也能前往下一關（Enter 由共用的 _unhandled_input 處理）
 	var kev := event as InputEventKey
 	if kev and kev.pressed and not kev.echo and not (tut and tut.active()):
 		if kev.physical_keycode == KEY_T:
@@ -605,22 +602,8 @@ func _update_aim() -> void:
 	super()
 
 # ---------------------------------------------------------------- 過關後前往下一關
-## 森林不自動前往下一關（auto_next = false）：結算卡會一直留著，玩家看完按空白鍵才出發。
-
-## 下一小關的資料（最後一關回傳空的）
-func next_stage_info() -> Dictionary:
-	return _find_next_stage()
-
-## 過關後按空白鍵：借用共用的轉場（最後半秒淡出、換到讀取畫面再載下一關）
-func go_next_stage() -> bool:
-	if phase != Phase.ENDED or outcome != "win" or _next_t >= 0.0:
-		return false
-	_next_info = next_stage_info()
-	if _next_info.is_empty():
-		return false
-	_next_t = 0.5
-	_next_space = true
-	return true
+## 森林不自動前往下一關（auto_next = false）：結算卡會一直留著，玩家看完按 Enter（或空白鍵）才出發。
+## 下一關的資料、出發的轉場都用共用的 next_stage_info()／go_next_stage()
 
 func _show_range() -> void:
 	if _range == null:
@@ -2481,10 +2464,7 @@ func _update_phase_label() -> void:
 	super()
 	if phase == Phase.RUNNING and _phase_label != null:
 		_phase_label.text = _meter_line()
-	elif phase == Phase.ENDED and outcome == "win" and _phase_label != null and _next_t < 0.0:
-		var nxt := next_stage_info()
-		if not nxt.is_empty():
-			_phase_label.text = "勝利！空白鍵 前往「%s」｜R 再玩一次" % nxt.title
+	# 過關後上面不再掛「勝利！空白鍵 前往…」：過關卡上已經寫了「下一關 ▶ Enter」
 
 # ---------------------------------------------------------------- 左邊的三顆星
 
@@ -2650,35 +2630,39 @@ func _win_title() -> String:
 		return "一棵樹都沒少！"
 	return "森林保住了！"
 
-## 過關：共用的一段文字換成結算卡（result_card.gd）
-func _show_summary() -> void:
-	if _result_card and is_instance_valid(_result_card):
-		_result_card.queue_free()
-	_result_card = null
-	if outcome != "win":
-		_summary_label.visible = true
-		super()
-		return
-	_summary_label.visible = false
-	_summary_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())   # 卡片自己有紙
-	_result_card = ResultCard.win(self)
-	_summary_panel.add_child(_result_card)
-	_summary_panel.visible = true
+## 過關卡、失敗卡用全遊戲共用的那一種（scripts/ui/result_card.gd）：這裡只給標題、星星、提示句
+func _result_stars() -> Array:
+	var best := _best()
+	var out: Array = []
+	for c in _objectives():
+		out.append({"text": String(c.text), "got": best.has(c.id), "fresh": _new_stars.has(c.id)})
+	return out
 
-## 落敗：晚餐畫面底下那條深色字條換成同一種紙卡
+## 輸了：左上角的「目標」收起來（評審：輸了還看得到一顆亮著的星，以為有拿到）
 func _show_defeat() -> void:
 	super()
-	var band := _defeat_label.get_parent().get_parent() as Control
-	if band:
-		band.visible = false
-	if _defeat_card and is_instance_valid(_defeat_card):
-		_defeat_card.queue_free()
-	_defeat_card = ResultCard.defeat(self)
-	_defeat_layer.add_child(_defeat_card)
-	_defeat_card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_defeat_card.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_defeat_card.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_defeat_card.offset_bottom = -40
+	if _goal_layer:
+		_goal_layer.visible = false
+
+func _hide_defeat() -> void:
+	super()
+	if _goal_layer:
+		_goal_layer.visible = true
+
+## 說明卡（H）第一頁列的鍵：森林是南方的島，開打後要飛過去放道具（假獵物、水桶），所以先列 WASD
+func _key_rows() -> Array:
+	var rows: Array = [["WASD", "飛（空白 上升）"], ["LMB", "放道具"]]
+	if items.size() > 1:
+		rows.append(["1～%d" % items.size(), "換道具"])
+	rows.append(["C", "跟著家豪／看全場"])
+	rows.append(["Enter", "開始"])
+	return rows
+
+## 過關卡上已經列了同一份星星：左上角的「目標」先收起來（跟冰雪島一樣），重來時 reset 會再打開
+func _show_summary() -> void:
+	super()
+	if outcome == "win" and _goal_layer:
+		_goal_layer.visible = false
 
 func _end(result: String) -> void:
 	if _inset:
@@ -2781,7 +2765,7 @@ func _defeat_tip() -> String:
 			tip = "菸蒂幾秒後會點著附近的樹，火還會延燒。讓家豪走過去踩熄；倒下的樹幹能擋火。"
 		"trees":
 			tip = "鳥叫能讓伐木的人停手，但抽菸的人轉頭時會把菸丟在地上。從樹後面摸過去可以偷襲。"
-	tip += "\n按 R 重試，按 T 再看教學。"
+	tip += "\n按 R 重來，按 T 再看教學。"
 	var stars := _star_block(false)
 	if stars == "":
 		return tip

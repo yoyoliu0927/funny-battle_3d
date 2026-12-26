@@ -101,7 +101,7 @@ func _level_setup() -> void:
 			(_players[k] as AudioStreamPlayer).play()
 	var hint := get_node_or_null("../HUD/Hint") as Label
 	if hint:
-		hint.text = "WASD 飄移｜空白 上升｜Shift 下降｜滑鼠 轉視角｜數字鍵／滾輪 選道具｜左鍵 施放｜Enter 開始｜按住 F 快轉｜R 重試｜M 地圖｜Esc 放開游標"
+		hint.text = "WASD 飄移｜空白 上升｜Shift 下降｜滑鼠 轉視角｜數字鍵／滾輪 選道具｜左鍵 施放｜Enter 開始｜按住 F 快轉｜R 重來｜M 地圖｜Esc 放開游標"
 	_ring = MeshInstance3D.new()
 	_ring.mesh = ImmediateMesh.new()
 	var rm := StandardMaterial3D.new()

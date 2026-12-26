@@ -34,7 +34,9 @@ func _enemy_specs() -> Array:
 func _objectives() -> Array:
 	return [
 		{"id": "all", "text": "打倒四個人"},
-		{"id": "lost_le_1", "text": "砍倒的樹不超過 1 棵", "end": true},
+		# 原本「不超過 1 棵」：12/1 森林機制改過之後，照參考解法、試過的幾種放法都會倒 3～4 棵，這顆星拿不到（評審第 3 輪）。
+		# 放寬到 3 棵：參考解法剛好三星；什麼都不放還是輸（23 秒）
+		{"id": "lost_le_3", "text": "砍倒的樹不超過 3 棵", "end": true},
 		{"id": "sneak", "text": "從背後偷襲成功一次"},
 	]
 
@@ -46,4 +48,4 @@ func _tutorial_steps() -> Array:
 	]
 
 func _prepare_hint() -> String:
-	return "倒下的樹超過 5 棵就輸。鳥叫開打後再放"
+	return "打倒四個人；倒下的樹超過 5 棵就輸。鳥叫開打後再放"

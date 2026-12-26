@@ -456,6 +456,155 @@ func _oil_tree(r: RandomNumberGenerator, base: Vector3, h: float, rad: float, bi
 	var l0 := _leaf_xf.size()
 	super(r, base, h, rad, birch, depth)
 	_tag_tree(t0, l0, base)
+	# 這一棵樹由哪幾段樹枝、哪幾片葉子組成（要單獨藏起來的時候用，見 hide_occluders）
+	var id := _tree_parts.size()
+	_tree_parts.append([t0, _trunk_xf.size(), l0, _leaf_xf.size()])
+	# 擋視線的範圍：樹幹（到六成高）、樹冠（頂上那一團）
+	var b2 := Vector2(base.x, base.z)
+	_add_occluder(b2, rad * 1.3 + 0.15, base.y, base.y + h * 0.62, id)
+	_add_occluder(b2, h * 0.2, base.y + h * 0.5, base.y + h, id)
+
+# ---------------------------------------------------------------- 擋視線的東西（給自動擺的鏡頭用）
+
+## 自動擺的鏡頭（過關後跟著家豪走、拿星星的小特寫、測試截圖）要找一個「看得到家豪」的位置：
+## 樹幹、樹冠、高原邊的大石頭、場上擋路的東西（風車、枯樹）和地形都會擋。
+## 種東西的時候順便記下一個個圓柱（中心、半徑、底、頂），依 OCC_CELL 公尺一格分好；查的時候只看線經過的那幾格。
+## 只是幾個圓柱和地面高度的算數，不用物理引擎，一次查詢很便宜（每秒查幾次而已）。
+const OCC_CELL := 8.0
+var _occ := {}                   # Vector2i → [[Vector2 中心, 半徑, 底部高度, 頂部高度, 是哪一棵樹／哪一塊石頭], ...]
+const ROCK_ID := 1000000         # 石頭的編號從這裡開始（樹是 0、1、2…）
+
+func _add_occluder(c: Vector2, r: float, y0: float, y1: float, id := -1) -> void:
+	var k := Vector2i(floori(c.x / OCC_CELL), floori(c.y / OCC_CELL))
+	if not _occ.has(k):
+		_occ[k] = []
+	_occ[k].append([c, r, y0, y1, id])
+
+# ---------------------------------------------------------------- 開打中擋在鏡頭前面的樹、石頭先藏起來
+
+## 開打中玩家飛來飛去，常常剛好有一棵樹幹（或高原邊的一塊石頭）擋在鏡頭和家豪中間、離鏡頭很近，佔掉半個畫面（評審）。
+## 樹和石頭都是合併在一起畫的（MultiMesh：一塊地一個節點，裡面幾百段樹枝、葉子），沒辦法把一棵樹的節點 visible = false；
+## 但可以把那一棵樹的每一段樹枝、每一片葉子在 MultiMesh 裡的大小設成 0（等於看不見），不擋了再設回原本的樣子。
+## 只在「要藏的那幾棵換了」的時候改，平常什麼都不做；不用改著色器、也不用半透明（網頁版不多花效能）。
+var _tree_parts: Array = []      # 每一棵樹：[樹枝從第幾段, 到第幾段, 葉子從第幾片, 到第幾片]
+var _trunk_loc: Array = []       # 第 i 段樹枝 → [它所在的 MultiMesh, 在那裡面的第幾個]
+var _leaf_loc: Array = []
+var _rock_mm: MultiMesh          # 高原邊的石頭（一整個 MultiMesh）
+var _rock_xf: Array[Transform3D] = []
+var _hidden_occ := {}            # 現在藏起來的：編號 → true
+
+## 從 from（鏡頭）看 to（家豪）：擋在中間、而且離 from 不到 near 公尺的樹／石頭編號（離鏡頭近的先，最多 max_n 個）
+func near_blockers(from: Vector3, to: Vector3, near: float, max_n := 3) -> Array:
+	var found: Array = []        # [離鏡頭多遠, 編號]
+	var seen := {}
+	var seg := to - from
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(to.x, to.z)
+	var ab := b - a
+	var l2 := maxf(ab.length_squared(), 0.0001)
+	var lo := Vector2i(floori((minf(a.x, b.x) - 4.0) / OCC_CELL), floori((minf(a.y, b.y) - 4.0) / OCC_CELL))
+	var hi := Vector2i(floori((maxf(a.x, b.x) + 4.0) / OCC_CELL), floori((maxf(a.y, b.y) + 4.0) / OCC_CELL))
+	for cx in range(lo.x, hi.x + 1):
+		for cz in range(lo.y, hi.y + 1):
+			var k := Vector2i(cx, cz)
+			if not _occ.has(k):
+				continue
+			for o in _occ[k]:
+				var id: int = o[4]
+				if id < 0 or seen.has(id):
+					continue
+				var c: Vector2 = o[0]
+				if c.distance_to(a) > near + float(o[1]):
+					continue
+				var t := clampf((c - a).dot(ab) / l2, 0.0, 1.0)
+				if t > 0.94 or (a + ab * t).distance_to(c) > float(o[1]) + 0.25:
+					continue
+				var y: float = from.y + seg.y * t
+				if y >= float(o[2]) and y <= float(o[3]):
+					seen[id] = true
+					found.append([c.distance_to(a), id])
+	found.sort_custom(func(x, y2): return x[0] < y2[0])
+	var out: Array = []
+	for e in found.slice(0, max_n):
+		out.append(e[1])
+	return out
+
+## 把 ids 這幾棵樹／石頭藏起來，其他之前藏的放回去
+func hide_occluders(ids: Array) -> void:
+	for id in _hidden_occ.keys():
+		if not ids.has(id):
+			_set_occ_hidden(id, false)
+			_hidden_occ.erase(id)
+	for id in ids:
+		if not _hidden_occ.has(id):
+			_set_occ_hidden(id, true)
+			_hidden_occ[id] = true
+
+## 現在藏起來的有哪幾個（測試用）
+func hidden_occluders() -> Array:
+	return _hidden_occ.keys()
+
+func _set_occ_hidden(id: int, on: bool) -> void:
+	if id >= ROCK_ID:
+		var i := id - ROCK_ID
+		if _rock_mm and i < _rock_xf.size():
+			_rock_mm.set_instance_transform(i, _gone_xf(_rock_xf[i]) if on else _rock_xf[i])
+		return
+	if id >= _tree_parts.size():
+		return
+	var part: Array = _tree_parts[id]
+	for i in range(int(part[0]), int(part[1])):
+		if i < _trunk_loc.size() and _trunk_loc[i] is Array and _trunk_loc[i][0] != null:
+			(_trunk_loc[i][0] as MultiMesh).set_instance_transform(int(_trunk_loc[i][1]), _gone_xf(_trunk_xf[i]) if on else _trunk_xf[i])
+	for i in range(int(part[2]), int(part[3])):
+		if i < _leaf_loc.size() and _leaf_loc[i] is Array and _leaf_loc[i][0] != null:
+			(_leaf_loc[i][0] as MultiMesh).set_instance_transform(int(_leaf_loc[i][1]), _gone_xf(_leaf_xf[i]) if on else _leaf_xf[i])
+
+## 縮成一個點（看不見）
+func _gone_xf(xf: Transform3D) -> Transform3D:
+	return Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), xf.origin)
+
+## 從 from 看 to（例如鏡頭看家豪）中間有沒有被擋住。兩頭各留一小段不算（鏡頭本身、家豪身邊的草）
+func view_blocked(from: Vector3, to: Vector3, pad := 0.25) -> bool:
+	var seg := to - from
+	var n := maxi(int(ceil(seg.length() / 0.8)), 2)
+	for i in range(1, n):
+		var t := float(i) / float(n)
+		if t < 0.06 or t > 0.9:
+			continue
+		var q := from + seg * t
+		if q.y < height_at(q.x, q.z) + 0.15:
+			return true        # 地面（山坡、岩壁）擋住
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(to.x, to.z)
+	var ab := b - a
+	var l2 := maxf(ab.length_squared(), 0.0001)
+	var lo := Vector2i(floori((minf(a.x, b.x) - 4.0) / OCC_CELL), floori((minf(a.y, b.y) - 4.0) / OCC_CELL))
+	var hi := Vector2i(floori((maxf(a.x, b.x) + 4.0) / OCC_CELL), floori((maxf(a.y, b.y) + 4.0) / OCC_CELL))
+	var lists: Array = []
+	for cx in range(lo.x, hi.x + 1):
+		for cz in range(lo.y, hi.y + 1):
+			var k := Vector2i(cx, cz)
+			if _occ.has(k):
+				lists.append(_occ[k])
+	# 場上擋路的東西（風車的塔、還站著的枯樹…）：當成 8 公尺高的圓柱
+	var props: Array = []
+	for o in obstacles:
+		var c: Vector2 = o[0]
+		props.append([c, float(o[1]), height_at(c.x, c.y), height_at(c.x, c.y) + 8.0])
+	lists.append(props)
+	for list in lists:
+		for o in list:
+			var c: Vector2 = o[0]
+			var t := clampf((c - a).dot(ab) / l2, 0.0, 1.0)
+			if t < 0.04 or t > 0.94:
+				continue
+			if (a + ab * t).distance_to(c) > float(o[1]) + pad:
+				continue
+			var y: float = from.y + seg.y * t
+			if y >= float(o[2]) and y <= float(o[3]):
+				return true
+	return false
 
 func _sapling(r: RandomNumberGenerator, base: Vector3) -> void:
 	var t0 := _trunk_xf.size()
@@ -469,17 +618,26 @@ func _build_arena_forest() -> void:
 	super()
 	var tn := get_node_or_null("ForestTrunks") as MultiMeshInstance3D
 	var ln := get_node_or_null("ForestLeaves") as MultiMeshInstance3D
+	_trunk_loc.clear()
+	_leaf_loc.clear()
 	if tn == null or ln == null or _trunk_base.size() != _trunk_xf.size() or _leaf_base.size() != _leaf_xf.size():
-		return        # 對不起來（oil_world 改了種樹的方式）就維持原本一整片
+		# 對不起來（oil_world 改了種樹的方式）就維持原本一整片：每一段樹枝、每一片葉子就是那一整片的第幾個
+		for i in _trunk_xf.size():
+			_trunk_loc.append([tn.multimesh if tn else null, i])
+		for i in _leaf_xf.size():
+			_leaf_loc.append([ln.multimesh if ln else null, i])
+		return
 	var forest := Node3D.new()
 	forest.name = "Forest"
 	add_child(forest)
-	_split_forest(forest, "ForestTrunks", tn, _trunk_xf, _trunk_col, _trunk_base)
-	_split_forest(forest, "ForestLeaves", ln, _leaf_xf, _leaf_col, _leaf_base)
+	_trunk_loc.resize(_trunk_xf.size())
+	_leaf_loc.resize(_leaf_xf.size())
+	_split_forest(forest, "ForestTrunks", tn, _trunk_xf, _trunk_col, _trunk_base, _trunk_loc)
+	_split_forest(forest, "ForestLeaves", ln, _leaf_xf, _leaf_col, _leaf_base, _leaf_loc)
 	tn.free()
 	ln.free()
 
-func _split_forest(parent: Node3D, prefix: String, src: MultiMeshInstance3D, xfs: Array[Transform3D], cols: Array[Color], bases: Array[Vector2]) -> void:
+func _split_forest(parent: Node3D, prefix: String, src: MultiMeshInstance3D, xfs: Array[Transform3D], cols: Array[Color], bases: Array[Vector2], loc: Array) -> void:
 	var groups := {}
 	for i in xfs.size():
 		var b := bases[i]
@@ -500,6 +658,7 @@ func _split_forest(parent: Node3D, prefix: String, src: MultiMeshInstance3D, xfs
 		for j in ids.size():
 			mm.set_instance_transform(j, xfs[ids[j]])
 			mm.set_instance_color(j, cols[ids[j]])
+			loc[ids[j]] = [mm, j]        # 記下第幾段樹枝／第幾片葉子被分到哪一塊的第幾個（要單獨藏一棵樹時用）
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "%s_%d_%d_%d" % [prefix, key.x, key.y, key.z]
 		mmi.multimesh = mm
@@ -537,7 +696,11 @@ func _build_extra() -> void:
 
 # ---------------------------------------------------------------- 天空中的關卡名稱
 
-const SIGN_NAMES := ["Chapter 1", "Chapter 2", "Chapter 3"]
+## 三個小關的名字（以前是英文的 Chapter 1／2／3）：跟 chapter.gd 裡小關名字的後半一樣（第一小關：南岸…）。
+## 注意：3D 字（TextMesh）要把字型的筆畫切成三角形，粉圓體有幾個字切不出來（例如「關」，會少一塊、印出錯誤），
+## 換字之後跑一次測試看有沒有「Convex decomposing failed」
+const SIGN_NAMES := ["南岸", "北岸", "高原"]
+const SignStyle := preload("res://scripts/ui/ui_style.gd")      # 只借共用的字型（粉圓體）
 const SIGN_H := 22.0               # 字浮在那一小關的空地中間、離地多高
 const SIGN_BIG := 2.8              # 玩家現在所在的那一關：字有多高（公尺）
 const SIGN_SMALL := 1.8            # 別的關：字比較小
@@ -582,7 +745,7 @@ void fragment() {
 }
 "
 
-## 三個小關的空地正上方各浮著一行發光的白字（Chapter 1 / 2 / 3，斜體的襯線字）。
+## 三個小關的空地正上方各浮著一行發光的字（南岸／北岸／高原，全遊戲共用的粉圓體）。
 ## 玩家現在在的那一關：字大、純白、金色的字影、後面一團金色的光暈一明一暗、整行慢慢上下飄；
 ## 別的關：字小、淡淡的灰白色、不動，遠遠看得出那邊是第幾關
 func _build_signs() -> void:
@@ -593,11 +756,8 @@ func _build_signs() -> void:
 	gsh.code = SIGN_GLOW_SHADER
 	var dsh := Shader.new()
 	dsh.code = SIGN_GLOW_DAY_SHADER
-	# 用電腦裡現成的襯線字型（Mac、Windows 各列幾個，找不到就用系統預設的襯線字）
-	var font := SystemFont.new()
-	font.font_names = PackedStringArray(["Palatino", "Palatino Linotype", "Book Antiqua", "Georgia", "Baskerville", "Times New Roman", "serif"])
-	font.font_italic = true
-	font.font_weight = 700
+	# 中文字：用全遊戲共用的粉圓體（以前用電腦裡的英文襯線字，網頁版沒有系統字型可借，中文會變方框）
+	var font: Font = SignStyle.font()
 	for k in ZONES.size():
 		var c: Vector2 = (ZONES[k] as Rect2).get_center() + _off
 		var here: bool = k == stage_index - 1
@@ -972,6 +1132,7 @@ func _build_plateau_rocks() -> void:
 		var x := p.x + _off.x
 		var z := p.y + _off.y
 		xf.append(Transform3D(bs, Vector3(x, _land_h(x, z) + sc * 0.1, z)))
+		_add_occluder(Vector2(x, z), sc * 1.1, _land_h(x, z) - sc, _land_h(x, z) + sc * 1.3, ROCK_ID + xf.size() - 1)
 	# 石階兩側
 	var ab := STAIR_B - STAIR_A
 	var nrm := Vector2(-ab.y, ab.x).normalized()
@@ -993,6 +1154,8 @@ func _build_plateau_rocks() -> void:
 	var mi := MultiMeshInstance3D.new()
 	mi.name = "PlateauRocks"
 	mi.multimesh = mm
+	_rock_mm = mm
+	_rock_xf = xf
 	mi.material_override = _cliff_material()
 	add_child(mi)
 
