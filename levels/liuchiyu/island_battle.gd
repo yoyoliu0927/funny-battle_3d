@@ -2506,7 +2506,22 @@ func _tick_gift(dt: float) -> void:
 ## 想再打開就改成 true。
 const SHOW_AIM_RING := false
 
+## 換場時網頁可能延後送來上一關的解鎖事件，或仍在調整內嵌視窗的大小。
+## 僅在剛進場且仍是全場準備畫面時同步初始狀態，P、Esc 和選單按鈕始終可用。
+var _web_entry_frames := 6 if PauseMenu.web_ui() else 0
+
+func _sync_entry_pause() -> void:
+	if phase != Phase.PREPARE or _exploring or _hero_view.following or pause_menu.is_open:
+		_web_entry_frames = 0
+		return
+	_web_entry_frames -= 1
+	pause_menu._last_win = DisplayServer.window_get_size()
+	if pause_menu._js:
+		pause_menu._lost_seen = int(pause_menu._js.get("lost"))
+
 func _process(dt: float) -> void:
+	if _web_entry_frames > 0:
+		_sync_entry_pause()
 	# 網頁版的滑鼠鎖定有時到進場後才生效，俯視時仍要讓游標自由移動。
 	if _exploring:
 		_tick_exploring()

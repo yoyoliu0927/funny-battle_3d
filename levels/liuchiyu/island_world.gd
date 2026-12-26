@@ -310,11 +310,18 @@ func _tree_ok(x: float, z: float) -> bool:
 	var p := _isl(x, z)
 	if _on_stairs(p, 2.2) or _river_d(p) < RIVER_W * 0.5 + 1.6:
 		return false
+	# 樹冠比樹根寬，南側又正好在斜俯視的鏡頭前。留出火山口到山腳的視線。
 	if p.distance_to(VOLCANO_C) < VOLCANO_R + 1.5:
-		return false        # 火山上不長樹
+		return false
+	if p.y >= VOLCANO_C.y - 3.0 and p.distance_to(VOLCANO_C) < VOLCANO_R + 9.0:
+		return false
 	# 第二小關海岸那棵當橋的枯樹：它四周和倒向礁石的那條路上不長樹（不然擋住、也看不清楚）
 	var bt: Vector2 = Vector2(GROVE_TREES[GROVE_BRIDGE].x, GROVE_TREES[GROVE_BRIDGE].z) + ZONE_ORIGIN[1]
 	var br: Vector2 = STAR_ROCK + ZONE_ORIGIN[1]
+	# 從北岸斜看外海時，礁石西南方的樹冠會蓋住星星和橋頭。
+	var shore_view: Vector2 = ZONE_ORIGIN[1] + Vector2(14.0, 11.0)
+	if p.distance_to(Geometry2D.get_closest_point_to_segment(p, br, shore_view)) < 5.5:
+		return false
 	var bu := clampf((p - bt).dot(br - bt) / (br - bt).length_squared(), -0.4, 1.0)
 	if p.distance_to(bt + (br - bt) * bu) < 4.5:
 		return false

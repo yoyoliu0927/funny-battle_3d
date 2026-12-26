@@ -1,6 +1,7 @@
 extends SceneTree
 ## 霧山楓燃畫面提示的自動檢查（不開視窗，只檢查程式的狀態，看不到實際畫面）：
 ##   Godot --headless --audio-driver Dummy --path . -s res://levels/liuchiyu/tests/ui_check.gd
+## 加上 -- --webui 可一併測試網頁換場時的暫停選單。
 ## 檢查：
 ##   - 打贏第一小關的那一刻：「過關」那顆星馬上亮、畫面上方跳出「過關！」
 ##   - 道具介紹是畫面下方的字幕：開打之後照樣自己一行一行換完，不用按鍵、戰局照常在跑
@@ -44,7 +45,42 @@ func _tick(n := 1) -> void:
 		bt._physics_process(DT)
 		bt._process(DT)
 
+class WebInputState extends RefCounted:
+	var lost := 0
+	var err := 0
+
+func _check_web_entry(n: int) -> void:
+	_clear_meta()
+	change_scene_to_file("res://levels/liuchiyu/stage_%d/stage.tscn" % n)
+	await scene_changed
+	bt = current_scene.get_node("Battle")
+	var menu = bt.pause_menu
+	var browser := WebInputState.new()
+	menu._js = browser
+	browser.lost += 1
+	menu._last_win = DisplayServer.window_get_size() * 2
+	for i in 10:
+		await process_frame
+	_check("第%d關換場時解鎖或縮放不會誤暫停" % n, not menu.is_open and not bt.player.looking)
+	if menu.is_open:
+		menu.close()
+	_key(KEY_P, true)
+	_key(KEY_P, false)
+	_check("第%d關按 P 可以暫停" % n, menu.is_open)
+	_key(KEY_P, true)
+	_key(KEY_P, false)
+	_check("第%d關再按 P 可以繼續" % n, not menu.is_open)
+	bt.start()
+	browser.lost += 1
+	await process_frame
+	await process_frame
+	_check("第%d關開打後瀏覽器解鎖仍會暫停" % n, menu.is_open)
+	menu.close()
+
 func _go() -> void:
+	if "--webui" in OS.get_cmdline_user_args():
+		for n in [1, 2, 3]:
+			await _check_web_entry(n)
 	await _stage1()
 	await _stage1_todo()
 	await _stage2_gift()
