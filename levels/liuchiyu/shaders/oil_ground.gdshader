@@ -73,12 +73,12 @@ void fragment() {
 	vec3 col = sh5;
 	// 陰影的筆觸：兩層大筆觸，只用相近的紅棕色（原本三層、五種色相，地面太花）
 	vec2 s = strokes(p, 1.25, 0.3, 0.8, 1.0);
-	col = mix(col, pick5(s.x, sh1, sh5, sh4, sh1, sh5), s.y * 0.85);
+	col = mix(col, pick5(s.x, sh1, sh5, sh4, sh1, sh5), s.y * 0.62);
 	s = strokes(p, 0.8, 1.1, 0.5, 2.0);
-	col = mix(col, pick5(s.x, sh1, sh4, sh5, sh4, sh2), s.y * 0.7);
+	col = mix(col, pick5(s.x, sh1, sh4, sh5, sh4, sh2), s.y * 0.45);
 	// 光斑的筆觸：只出現在亮區，一層大筆觸
 	s = strokes(p, 0.95, 0.8, sun_patch * 0.8, 4.0);
-	col = mix(col, pick5(s.x, su1, su3, su4, su1, su3), s.y * 0.9);
+	col = mix(col, pick5(s.x, su1, su3, su4, su1, su3), s.y * 0.42);
 
 	// 陡坡畫成深色的岩石筆觸
 	float steep = smoothstep(0.3, 0.7, COLOR.b);
@@ -87,7 +87,7 @@ void fragment() {
 
 	// 整體壓暗、降一點彩度，站在上面的角色才看得清楚
 	float luma = dot(col, vec3(0.3, 0.55, 0.15));
-	ALBEDO = mix(mix(col, vec3(luma), 0.08) * 0.72, night_ramp(col * 2.6 * night_in), night);
+	ALBEDO = mix(mix(col, vec3(luma), 0.18) * 0.72, night_ramp(col * 2.6 * night_in), night);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 }

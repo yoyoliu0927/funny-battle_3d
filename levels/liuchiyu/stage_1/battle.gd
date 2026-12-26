@@ -1,11 +1,6 @@
 extends "res://levels/liuchiyu/island_battle.gd"
-## 第一小關的戰局：圓形盆地，只用「風」（按住左鍵一直吹）。盆地三邊各有一樣可以吹的東西：
-##   - 東南邊平台上的滾石：朝盆地裡面對它吹，石頭滾下去、衝上對面的平台，路上的人會被撞倒；到了對面可以再吹
-##   - 西南邊的大風車：對著它一直吹，葉片越轉越快，轉到極限就整個順著風飛進盆地，砸到底下的人
-##   - 北邊河岸的枯樹：農夫都倒下之後，天上會打下一道雷把它劈開，這時候朝河的方向吹，它才會倒下去變成橋
-## 另外，對著農夫的臉吹，他會睜不開眼睛、好幾秒看不見，家豪可以趁機偷襲。
-## 這些對家豪也有效：滾石和葉片會撞傷他，對著他的臉吹他也會看不見，所以要看清楚再吹。
-## 橋搭好之後家豪會自己走過樹幹過河，然後接第二小關。
+## 點滾石讓它穿越盆地，點風車讓葉片飛出。勝利後點擊劈開的枯樹搭橋。
+
 
 const WindItem := preload("res://levels/liuchiyu/items/wind_item.gd")
 const ThunderItem := preload("res://levels/liuchiyu/items/thunder_item.gd")
@@ -20,12 +15,10 @@ const WHEEL_BIRD_DAMAGE := HIT_HALF     # 風車葉片砸到家豪扣多少血�
 const ROCK_GUST := 5.0                  # 風要吹在離滾石多近才吹得動
 const MILL_GUST := 8.0                  # 風要吹在離風車多近才算
 const MILL_NEED := 3.0                  # 轉到這個速度，葉片就飛出去
-const MILL_RATE := 1.1                  # 按住吹的時候每秒快多少（大約吹三秒就飛出去）
-const MILL_DECAY := 0.35                # 沒在吹的時候每秒慢多少
+const MILL_RATE := 2.6                  # 點擊後約一秒蓄力
 const BOLT_DELAY := 3.0
-const BOLT_HINT := "按住河邊被雷劈開的枯樹，往畫面上方拖曳搭橋"
+const BOLT_HINT := "點一下河邊被雷劈開的枯樹搭橋"
 const BOLT_HINT_TIME := 6.0
-const WHEEL_FLY := 9.0                  # 葉片飛出去多遠（風車在盆地邊上，要飛進盆地裡）
 const WHEEL_TIME := 1.1                 # 飛幾秒落地
 const WHEEL_CRUSH := 5.0                # 落地時砸到多大一圈（葉片很大）
 const WALK_SPEED := 5.0                 # 過關後家豪走去過橋的速度
@@ -44,7 +37,7 @@ var _rock_dir := Vector3.RIGHT
 
 var _mill_level := 0.0
 var _mill_gone := false                 # 葉片已經飛出去了
-var _mill_blown := false                # 這一步有沒有被風吹到
+var _mill_blown := false                # 風車是否已啟動
 var _bolt_t := -1.0                     # 過關之後倒數，到了就打雷劈枯樹（< 0 = 還沒開始數／已經劈過）
 var _bolt_done := false
 var _wheel_t := -1.0                    # 葉片還有幾秒落地（< 0 = 沒在飛）
@@ -64,7 +57,7 @@ func _enemy_specs() -> Array:
 	]
 
 ## 農夫錯開加入（做法見 island_battle.gd 的 _join_at）：離家豪最近的農夫3 照常，
-## 另外兩個開打後幾秒才注意到家豪，新手才有時間先學會飛、對著風車和滾石吹。
+## 另外兩個開打後幾秒才注意到家豪，新手才有時間先熟悉風車與滾石。
 ## 什麼都不做的話那兩個人還是會一起圍上來、把家豪踢倒（levels/liuchiyu/tests/play.gd 量的：
 ## 家豪第一次挨踢從開打 6.5 秒延到 10.9 秒、倒下從 11.5 秒延到 16.5 秒）
 const JOIN_AT := {"農夫1": 9.0, "農夫2": 9.0}
@@ -74,17 +67,17 @@ func _join_at() -> Dictionary:
 
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
-	return ["按住沙地、滾石或風車，往想吹的方向拖曳。"]
+	return ["點一下沙地、滾石或風車就能起風。"]
 
 func _prepare_hint() -> String:
-	return "準備中：開打後按住沙地、滾石或風車，往想吹的方向拖曳　按 Enter 開始"
+	return "準備中：開打後點一下沙地、滾石或風車就能起風　按 Enter 開始"
 
 func _win_line() -> String:
 	return "把河邊的枯樹吹倒當橋。"
 
 ## 輸了的時候的提示：這一關只有風
 func _defeat_tip() -> String:
-	return "提示：風不能直接吹人。吹沙地讓下風處的農夫看不見，或把滾石、風車吹向農夫。"
+	return "提示：風不能直接吹人。點沙地讓附近的農夫看不見，或點滾石、風車攻擊農夫。"
 
 func _next_stage() -> int:
 	return 2
@@ -102,8 +95,8 @@ func _next_hint() -> String:
 		return "橋搭好了，家豪正在過河"
 	if _bolt_done:
 		if not _star_done and not _mill_gone:
-			return "枯樹被雷劈開了：朝河吹倒它當橋。風車頂上還有一顆星星"
-		return "枯樹被雷劈開了：朝河的方向對它吹風，把它吹倒當橋"
+			return "枯樹被雷劈開了：點一下它搭橋。風車頂上還有一顆星星"
+		return "枯樹被雷劈開了：點一下枯樹搭橋"
 	return "……"
 
 
@@ -156,32 +149,22 @@ func _star_pos() -> Vector3:
 func _save_state() -> void:
 	world.remember_zone(1, {"rock": _rock_pos, "mill_gone": _mill_gone, "wheel": Vector2(_wheel_land.x, _wheel_land.z)})
 
-## 風吹過來（按住吹的每一步，風道具會叫這個）：p 是準心的位置，dir 是風向
-func on_wind(p: Vector3, dir: Vector3, dt: float) -> void:
-	var d2 := Vector2(dir.x, dir.z).normalized()
-	# 滾石：要朝盆地裡面吹才會動；沿著風向一路滾到對面的平台（直線和平台那一圈的另一個交點）
+func on_wind(p: Vector3) -> void:
+	if world.tree_in_reach(p):
+		world.wind_gust(p)
+		return
 	if not _rock_rolling and Vector2(p.x, p.z).distance_to(_rock_pos) <= ROCK_GUST:
-		if d2.dot((BASIN_C - _rock_pos).normalized()) >= 0.3:
-			_rock_from = _rock_pos
-			_rock_to = _rock_pos + d2 * (2.0 * (BASIN_C - _rock_pos).dot(d2))
-			_rock_s = 0.0
-			_rock_rolling = true
-			play_sfx("stone")
-			_rock_hit.clear()
-			_rock_dir = Vector3(d2.x, 0.0, d2.y)
-			log_event("滾石被風吹動了")
-	# 風車：吹著的時候越轉越快，轉到極限葉片就順著風飛出去
-	var mp: Vector3 = world.windmill_pos()
-	if not _mill_gone and flat_dist(p, mp) <= MILL_GUST:
+		var d := (BASIN_C - _rock_pos).normalized()
+		_rock_from = _rock_pos
+		_rock_to = 2.0 * BASIN_C - _rock_pos
+		_rock_s = 0.0
+		_rock_rolling = true
+		_rock_hit.clear()
+		_rock_dir = Vector3(d.x, 0.0, d.y)
+		play_sfx("stone")
+		log_event("滾石被風吹動了")
+	elif not _mill_gone and flat_dist(p, world.windmill_pos()) <= MILL_GUST:
 		_mill_blown = true
-		_mill_level += MILL_RATE * dt
-		if _mill_level >= MILL_NEED:
-			_mill_gone = true
-			play_sfx("wood")
-			_wheel_t = WHEEL_TIME
-			_wheel_land = Vector3(mp.x + dir.x * WHEEL_FLY, 0.0, mp.z + dir.z * WHEEL_FLY)
-			world.windmill_launch(_wheel_land, WHEEL_TIME)
-			log_event("風車的葉片飛出去了")
 
 func _level_step(dt: float) -> void:
 	super(dt)
@@ -243,10 +226,16 @@ func _step_gadgets(dt: float) -> void:
 			_rock_rolling = false
 			if _rock_hit.is_empty():
 				log_event("滾石滾到對面，沒撞到人")
-	# 風車：沒在吹就慢慢慢下來；葉片落地的時候砸到底下的人
-	if not _mill_gone and not _mill_blown and _mill_level > 0.0:
-		_mill_level = maxf(_mill_level - MILL_DECAY * dt, 0.0)
-	_mill_blown = false
+	if _mill_blown and not _mill_gone:
+		_mill_level += MILL_RATE * dt
+		if _mill_level >= MILL_NEED:
+			_mill_gone = true
+			play_sfx("wood")
+			_wheel_t = WHEEL_TIME
+			var foe := _nearest_foe(world.windmill_pos())
+			_wheel_land = ground(foe.pos) if foe else ground(Vector3(0, 0, 1))
+			world.windmill_launch(_wheel_land, WHEEL_TIME)
+			log_event("風車的葉片飛出去了")
 	if world.has_method("windmill_set_level") and not _mill_gone:
 		world.windmill_set_level(_mill_level)
 	if _wheel_t >= 0.0:
@@ -309,12 +298,12 @@ func _update_highlights_aim() -> void:
 func _night_targets() -> String:
 	if world.tree_struck() and not world.bridge_ready():
 		_mark_night(world.dead_tree_pos(), "枯樹")
-		return "按住枯樹，往畫面上方拖曳搭橋"
+		return "點一下枯樹搭橋"
 	if not _rock_rolling:
 		_mark_night(_rock.global_position, "滾石")
 	if not _mill_gone:
 		_mark_night(world.windmill_pos() + Vector3.UP * 4.0, "風車")
-	return "風　按住標記處，往想吹的方向拖曳"
+	return "風　點一下標記處就能起風"
 
 func _glow_nodes() -> Array:
 	return [

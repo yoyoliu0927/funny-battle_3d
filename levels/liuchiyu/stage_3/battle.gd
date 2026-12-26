@@ -1,8 +1,7 @@
 extends "res://levels/liuchiyu/island_battle.gd"
 ## 第三小關的戰局：高原上的火山、小湖和盔甲騎士。
 ##
-## 火山不會自己噴發：用「雷」劈進火山口的岩漿，才會噴出一顆大岩漿球。岩漿球飛得很慢，
-## 先往上衝再往下掉：按住「風」的時候它被托住、慢慢下降，並且順著風的方向飄；一放開就很快直直掉下去。
+## 用雷劈火山口，切換到風再點一次火山口，岩漿球自動飛向敵人。勝利後改往湖裡鋪路。
 ## 落地的地方附近的人會被燙傷（家豪也會）。
 ##
 ## 場地東邊有一個小湖，中間的小島上放著第三顆星星。岩漿球掉進湖水裡會凝固成一堆鵝卵石；
@@ -20,14 +19,8 @@ const WindItem := preload("res://levels/liuchiyu/items/wind_item.gd")
 const VOLCANO_REACH := 6.0               # 雷要劈在離火山口多近才算劈進岩漿
 const BOMB_UP := [7.5]                   # 一次噴一顆大的岩漿球，往上衝多快
 const BOMB_GRAVITY := 3.4                # 掉下來的加速度（比真的重力小很多：飛得慢才好瞄準）
-const BOMB_SPEED := 9.0                  # 被風吹著的時候，水平最快飄多快
-const BOMB_ACCEL := 10.0                 # 風把它推到全速要多快
 const BOMB_FAST := 14.0                   # 沒吹風的時候往下掉的加速度（比往上衝那一段的重力大很多）
-const WIND_LIFT := 0.3                    # 風吹著的時候，重力只剩這麼多倍
-const WIND_FALL := 1.4                    # 風吹著的時候，往下最快掉多快（公尺／秒）
-const BOMB_DRAG := 8.0                   # 沒有風的時候，水平速度多快停下來
 const BOMB_LIFE := 30.0                  # 飛太久（飛出島外）就消失
-const WIND_KEEP := 0.2                   # 放開風之後，風還算在吹幾秒
 const BOMB_SIZE := 1.25                  # 岩漿球看起來多大（半徑）
 const BOMB_RADIUS := 3.9                 # 落地時燙到多大一圈（地上的落點圈也是這麼大；原本 3.4，打會走的人太難中）
 const BOMB_DAMAGE := 8.0                 # 農夫被燙到扣多少血（農夫 8、守衛 12）
@@ -64,8 +57,6 @@ const FLEE_NEAR := 7.5                   # 騎士靠到多近家豪就開始跑
 
 var _bombs: Array = []                   # 飛在空中的：{pos, vel, t, node, mark}
 var _pools: Array = []                   # 落在地上的：{t, node, mat}
-var _wind_dir := Vector3.ZERO            # 現在風往哪邊吹
-var _wind_t := 0.0                       # 風還算在吹幾秒
 var _drop_t := -1.0                      # 飛機來了幾秒（< 0 = 還沒來）
 var _skip_farmers := false               # 這一局是從騎士那一段重來的（農夫直接算倒下）
 var _boss_phase := false                 # 已經打到騎士這一段了：輸了重來（R）就從這裡開始，不用重打農夫
@@ -100,9 +91,11 @@ func _night_targets() -> String:
 		for pool in world.zone_pools(3):
 			_mark_night(pool.center + Vector3.LEFT * 3.5, "湖水", true)
 		return "雷　劈湖水電敵人，或劈火山口再按 2 吹岩漿球"
-	if not _bombs.is_empty():
-		return "風　拖曳控制岩漿球方向，放開讓它落下"
-	return "風　從沙地往敵人拖曳，或按 1 選雷劈火山口"
+	for b in _bombs:
+		if not b.has("target"):
+			_mark_night(world.volcano_top(), "點這裡", false)
+			return "風　點火山口讓岩漿球落進湖裡" if _won() else "風　點火山口或岩漿球，自動攻擊敵人"
+	return "風　點沙地揚沙，或按 1 選雷劈火山口"
 
 func _glow_nodes() -> Array:
 	var out: Array = [[world.volcano_node(), true]]
@@ -316,7 +309,7 @@ func _knight_strike(f: Fighter) -> void:
 
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
-	return ["用雷劈火山口，岩漿球飛出來之後切換到風，按住左鍵拖曳，把它吹到敵人身上或湖裡。雷和風都不能直接對人用；對著沙地吹風，沙子會讓下風處的敵人看不見。敵人站在湖水裡的時候用雷劈湖，也能把他電倒。"]
+	return ["用雷點火山口，切換到風再點一次火山口，岩漿球就會飛向敵人。打贏後可用同樣的方式在湖裡鋪路。點沙地可讓附近敵人暫時看不見。敵人站在湖水裡的時候用雷劈湖，也能把他電倒。"]
 
 ## 最後一關過了：整個大關拿到幾顆星星（每一小關三顆：過關、用神蹟做到的事、場上那顆星星）
 func _win_line() -> String:
@@ -331,13 +324,13 @@ func _win_line() -> String:
 	return "過關！星星 %d / %d" % [n, total]
 
 func _prepare_hint() -> String:
-	return "準備中：開打後用雷劈火山口，再用風把岩漿塊吹向敵人　按 Enter 開始"
+	return "準備中：開打後用雷劈火山口，再選風點一下火山口　按 Enter 開始"
 
 ## 輸了的時候的提示：打到豪王那一段就講豪王的弱點，不然講火山怎麼用
 func _defeat_tip() -> String:
 	if _boss_phase:
 		return "提示：豪王的盔甲怕熱：把岩漿球吹到他頭上；他走進湖裡的時候，用雷劈湖也行。"
-	return "提示：雷劈火山口噴出岩漿球，選風，拖曳把它吹到農夫頭上，再放開讓它掉下去。"
+	return "提示：雷劈火山口噴出岩漿球，選風，再點一次火山口，岩漿球會自動飛向農夫。"
 
 # ---------------------------------------------------------------- 開場、重試
 
@@ -543,7 +536,6 @@ func _level_reset() -> void:
 	_fills.clear()
 	_stones.clear()       # 鵝卵石也掛在 fx_root 底下
 	_bridge.clear()
-	_wind_t = 0.0
 	_nothing_said = false
 	_end_boss_cut()
 	_boss_line_t = -1.0
@@ -625,13 +617,28 @@ func _shock_lake(p: Vector3) -> void:
 		log_event("雷劈在湖上，水裡沒有人")
 
 
-## 風吹過來（按住吹的每一步，風道具會叫這個）：記下風向，飛在空中的岩漿塊會順著飄
-func on_wind(_p: Vector3, dir: Vector3, _dt: float) -> void:
-	var d := Vector3(dir.x, 0.0, dir.z)
-	if d.length() < 0.05:
+## 每次點擊只送出一顆球。飛行中的球不再接受下一次點擊。
+func on_wind(p: Vector3) -> void:
+	if flat_dist(p, world.volcano_top()) > VOLCANO_REACH:
 		return
-	_wind_dir = d.normalized()
-	_wind_t = WIND_KEEP
+	for b in _bombs:
+		if b.has("target"):
+			continue
+		var dest: Vector3
+		var foe: Fighter
+		if _won():
+			dest = _lake_center() + Vector3.LEFT * maxf(5.0 - 2.4 * _stones.size(), 0.0)
+		else:
+			foe = _nearest_foe(bird.pos)
+			if not foe:
+				return
+			dest = foe.pos
+		b["target"] = dest
+		b["foe"] = foe
+		b["origin"] = b.pos
+		b["flight"] = 0.0
+		b["duration"] = clampf(flat_dist(b.pos, dest) / 16.0, 0.7, 1.6)
+		return
 
 func _level_step(dt: float) -> void:
 	super(dt)
@@ -786,33 +793,22 @@ func _lake_center() -> Vector3:
 	return world.zone_pools(3)[0].center
 
 func _step_volcano(dt: float) -> void:
-	if _wind_t > 0.0:
-		_wind_t -= dt
 	for i in range(_bombs.size() - 1, -1, -1):
 		var b: Dictionary = _bombs[i]
 		b.t += dt
-		var vel: Vector3 = b.vel
-		# 風吹著的時候被托住：掉得慢很多（往下最快只有 WIND_FALL），玩家有時間把它送到想要的地方
-		# （只在往下掉的時候托住：往上衝的那一段照常，不然一開始就吹風會越飛越高、落不下來）
-		if _wind_t > 0.0 and vel.y <= 0.0:
-			vel.y -= BOMB_GRAVITY * WIND_LIFT * dt
-			if vel.y < -WIND_FALL:
-				vel.y = move_toward(vel.y, -WIND_FALL, 8.0 * dt)
-		elif vel.y <= 0.0:
-			vel.y -= BOMB_FAST * dt        # 沒吹風：掉得很快
+		var landed := false
+		if b.has("target"):
+			b.flight += dt
+			var k := minf(b.flight / b.duration, 1.0)
+			# 最後四分之一段固定落點，避免敵人被擊飛時岩漿球突然轉彎。
+			if k < 0.75 and b.foe and b.foe.alive():
+				b.target = b.foe.pos
+			b.pos = (b.origin as Vector3).lerp(ground(b.target), k) + Vector3.UP * (16.0 * k * (1.0 - k))
+			landed = k >= 1.0
 		else:
-			vel.y -= BOMB_GRAVITY * dt
-		var flat := Vector3(vel.x, 0.0, vel.z)
-		if _wind_t > 0.0:
-			flat = flat.move_toward(_wind_dir * BOMB_SPEED, BOMB_ACCEL * dt)
-		else:
-			flat = flat.move_toward(Vector3.ZERO, BOMB_DRAG * dt)
-		vel = Vector3(flat.x, vel.y, flat.z)
-		b.vel = vel
-		b.pos = (b.pos as Vector3) + vel * dt
-		var p: Vector3 = b.pos
-		var gy: float = world.height_at(p.x, p.z)
-		var landed: bool = vel.y < 0.0 and p.y <= gy + 0.4
+			b.vel.y -= (BOMB_FAST if b.vel.y <= 0.0 else BOMB_GRAVITY) * dt
+			b.pos += b.vel * dt
+			landed = b.vel.y < 0.0 and b.pos.y <= world.height_at(b.pos.x, b.pos.z) + 0.4
 		if not landed and b.t < BOMB_LIFE:
 			continue
 		_bombs.remove_at(i)
@@ -820,7 +816,7 @@ func _step_volcano(dt: float) -> void:
 			if is_instance_valid(n):
 				(n as Node).queue_free()
 		if landed:
-			_land(Vector3(p.x, gy, p.z))
+			_land(ground(b.pos))
 	for i in range(_pools.size() - 1, -1, -1):
 		var pl: Dictionary = _pools[i]
 		pl.t += dt
@@ -1086,14 +1082,17 @@ func _aim_on_interactive() -> bool:
 	var p := _aim_p()
 	return flat_dist(p, world.volcano_top()) <= VOLCANO_REACH or world.in_pool(3, p.x, p.z, 0.8, true)
 
-## 火山可以用雷劈（準心指在它身上就算指到）。只有手上拿著雷的時候才算：
-## 拿著風的時候如果也算，視線只要經過火山附近（半徑 6 公尺、高 11 公尺的範圍，岩漿球剛噴出來就在這裡），
-## 準心就會被吸到火山腳下，風變成「朝火山吹」，岩漿球就往回飛。
+## 岩漿球升空時，可直接點球，也可在原本劈雷的位置再點一次。
 func _aim_targets() -> Array:
-	if selected < 0 or selected >= items.size() or items[selected].id != "thunder":
-		return []
+	var out: Array = []
 	var vt: Vector3 = world.volcano_top()
-	return [{"pos": vt - Vector3(0.0, 9.0, 0.0), "h": 11.0, "r": 6.0}]
+	if _held_id() == "wind":
+		for b in _bombs:
+			if not b.has("target"):
+				out.append({"pos": b.pos, "h": 0.1, "r": BOMB_SIZE + 0.6})
+	if _held_id() == "thunder" or not out.is_empty():
+		out.append({"pos": vt - Vector3.UP * 9.0, "h": 11.0, "r": VOLCANO_REACH})
+	return out
 
 ## 岩漿球和地上的落點圈跟著位置走、地上的岩漿慢慢冷掉、騎士的頭盔跟著他；
 ## 拿著雷、準心指到火山的時候，火山變淺白色
@@ -1233,7 +1232,8 @@ func _level_visuals() -> void:
 	var p2 := _aim_p()
 	# 準備階段（還沒按 Enter）也會變白
 	var can: bool = not _leaving and selected >= 0 and selected < items.size() and items[selected].id == "thunder"
-	world.set_highlight(world.volcano_node(), can and flat_dist(p2, world.volcano_top()) <= VOLCANO_REACH)
+	var can_launch := _held_id() == "wind" and _bombs.any(func(b): return not b.has("target"))
+	world.set_highlight(world.volcano_node(), (can or can_launch) and flat_dist(p2, world.volcano_top()) <= VOLCANO_REACH)
 	# 拿著雷指到湖，湖面也變淺白色
 	for pool in world.zone_pools(3):
 		if pool.node:

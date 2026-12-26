@@ -1,13 +1,6 @@
 extends "res://levels/liuchiyu/island_battle.gd"
-## 第二小關的戰局：枯樹林。跟第一小關過河那一招一樣，只是這次拿來對付農夫：
-##   1. 用「雷」劈在枯樹上，把它劈開（樹幹燒焦、歪一邊）
-##   2. 按住「風」對著劈開的樹吹，它會順著風向倒下去，壓到樹底下的人（家豪被壓到也會受傷）
-## 倒在地上的樹會擋路：農夫要繞過去，可以拿來把他們和家豪隔開。
-## 三個農夫，一打起來另外兩個就會趕過來，家豪正面打不贏；要看準農夫走到哪裡，讓樹倒在他們身上。
-## 風也還是可以對著農夫的臉吹，讓他們暫時看不見。
-## 場上還有幾灘小水灘：農夫踩進去的時候用雷劈那一灘，他直接被電倒。家豪自己不會踩進水灘。
-## 星星在東邊外海的一塊礁石上：把海岸那棵枯樹（BRIDGE_TREE）劈開、剛好朝礁石的方向吹，只要大致往海邊吹，它就會倒在礁石上變成橋，
-## 農夫都倒下之後家豪會踩著樹幹走過去拿星星。往陸地那邊吹的話樹就倒在地上，這一次就拿不到了（按 R 重來）。
+## 雷劈開枯樹後，用風點一下樹幹。海岸的樹倒向礁石，其餘倒向附近的農夫。
+
 
 const ThunderItem := preload("res://levels/liuchiyu/items/thunder_item.gd")
 const WindItem := preload("res://levels/liuchiyu/items/wind_item.gd")
@@ -18,7 +11,6 @@ const TREE_H := 12.0           # 枯樹多高（倒下來可以壓到這麼遠�
 const POOL_BIRD_DAMAGE := HIT_HALF  # 家豪站在水灘裡被電到扣多少血（半顆心；最多電到剩半顆，不會被自己人電死）
 ## 家豪被電到的時候說的話
 const ZAP_LINE := "要變烤雞了……"
-const BRIDGE_ANGLE := 60.0     # 風的方向和「樹到礁石」的方向差幾度以內，樹就會倒在礁石上
 const TRUNK_BLOCK := 0.7       # 站著的樹擋路的半徑
 const BOLT_REACH := 4.0        # 雷劈在離樹多近才算劈中
 const WIND_REACH := 4.5        # 風吹在離樹多近才吹得倒
@@ -151,7 +143,7 @@ func _process(dt: float) -> void:
 	_guard_label.text = "守門員 %d/%d" % [gate_up, gate_n]
 
 ## 農夫錯開加入（做法見 island_battle.gd 的 _join_at）：第一個農夫照常，後面兩個開打後幾秒才注意到家豪，
-## 新手才有時間先學會飛、瞄準枯樹和水灘。
+## 新手才有時間先熟悉枯樹和水灘的位置。
 ## 什麼都不做的話後面兩個人還是會先後圍上來、把家豪踢倒（levels/liuchiyu/tests/play.gd 量的：
 ## 家豪第一次挨踢從開打 5 秒延到 9 秒、倒下從 9 秒延到 16 秒）；守門員也只有崖壁那棵樹砸得倒。
 ## 農夫2 再晚一點（11 秒）家豪就會一個一個打贏，這一關就不用幫忙了，所以不要拉太開。
@@ -185,17 +177,17 @@ func nearest_enemy(from: Vector3) -> Fighter:
 
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
-	return ["用雷劈開枯樹，再選風，從樹幹往外拖曳，把樹吹倒壓人。石階前的守門員要用崖壁上那棵樹砸。"]
+	return ["用雷劈開枯樹，再選風，點一下樹幹，把樹吹倒壓人。石階前的守門員要用崖壁上那棵樹砸。"]
 
 func _prepare_hint() -> String:
-	return "準備中：開打後 雷劈開枯樹 → 從樹幹往農夫拖曳吹風；敵人踩進水灘就用雷劈　按 Enter 開始"
+	return "準備中：開打後 雷劈開枯樹 → 選風點一下樹幹；敵人踩進水灘就用雷劈　按 Enter 開始"
 
 func _win_line() -> String:
 	return "往石階上面的高原走。"
 
 ## 輸了的時候的提示：這一關的兩招（倒樹壓人、劈水灘）
 func _defeat_tip() -> String:
-	return "提示：雷先劈開枯樹，再選風，從樹幹往外拖曳，把樹吹倒壓在農夫身上；農夫踩進水灘時，用雷劈那一灘。"
+	return "提示：雷先劈開枯樹，再選風，點一下樹幹，把樹吹倒壓在農夫身上；農夫踩進水灘時，用雷劈那一灘。"
 
 func _next_stage() -> int:
 	return 3
@@ -377,25 +369,32 @@ func on_thunder(p: Vector3) -> void:
 func _keep_out_of_pools() -> void:
 	pass
 
-## 風吹過來（按住吹的每一步，風道具會叫這個）：劈開的枯樹順著風向倒下去
-func on_wind(p: Vector3, dir: Vector3, _dt: float) -> void:
+func on_wind(p: Vector3) -> void:
+	var index := -1
+	var reach := WIND_REACH
 	for i in _trees.size():
-		var t: Dictionary = _trees[i]
-		if t.struck and t.fall < 0.0 and flat_dist(p, t.pos) <= WIND_REACH:
-			t.fall = 0.0
-			t.dir = Vector3(dir.x, 0.0, dir.z).normalized()
-			var sm = t.get("smoke")
-			if sm and is_instance_valid(sm):
-				(sm as CPUParticles3D).emitting = false        # 倒下去就不冒煙了
-			if i == BRIDGE_TREE:
-				# 海岸那一棵：只要風大致是往海邊（礁石那一側）吹，就算搭上（偏 BRIDGE_ANGLE 度以內都算）
-				var to_isle: Vector3 = _isle_center() - t.pos
-				to_isle.y = 0.0
-				if t.dir.dot(to_isle.normalized()) >= cos(deg_to_rad(BRIDGE_ANGLE)):
-					t.bridge = true
-					t.dir = to_isle.normalized()        # 算搭上了：樹就正正地倒在礁石的正上方，一眼看得出來有中
-			play_sfx("wood")
-			log_event("枯樹被風吹倒了")
+		var tree: Dictionary = _trees[i]
+		var dist := flat_dist(p, tree.pos)
+		if tree.struck and tree.fall < 0.0 and dist <= reach:
+			index = i
+			reach = dist
+	if index == -1:
+		return
+	var t: Dictionary = _trees[index]
+	t.fall = 0.0
+	t.bridge = index == BRIDGE_TREE
+	var foe := _nearest_foe(t.pos)
+	var dest: Vector3 = foe.pos if foe else t.pos + Vector3.FORWARD
+	if t.bridge:
+		dest = _isle_center()
+	var d: Vector3 = dest - t.pos
+	d.y = 0.0
+	t.dir = Vector3.FORWARD if d.is_zero_approx() else d.normalized()
+	var sm = t.get("smoke")
+	if is_instance_valid(sm):
+		(sm as CPUParticles3D).emitting = false
+	play_sfx("wood")
+	log_event("枯樹被風吹倒了")
 
 func _level_step(dt: float) -> void:
 	super(dt)
@@ -563,7 +562,7 @@ func _target_under_pointer() -> Variant:
 func _aim_targets() -> Array:
 	var out: Array = []
 	for t in _trees:
-		if t.fall < 0.0:
+		if t.fall < 0.0 and (_held_id() != "wind" or t.struck):
 			out.append({"pos": t.pos, "h": TREE_H, "r": 2.4})
 	return out
 
@@ -622,7 +621,7 @@ func _night_targets() -> String:
 			_mark_night(t.pos + Vector3.UP * 1.0, "樹" if bolt else "吹倒", bolt)
 			ready = true
 	if not bolt:
-		return "風　從劈開的樹往敵人拖曳" if ready else "先按 1 選雷，點擊枯樹劈開它"
+		return "風　點一下劈開的樹" if ready else "先按 1 選雷，點擊枯樹劈開它"
 	if not _gate.is_empty() and _gate.fall < 0.0:
 		var trunk: Vector3 = world.gate_rock_top() + world.gate_tree_fallen_basis(0.0) * Vector3.UP * 7.0
 		_mark_night(trunk, "崖壁樹", true)

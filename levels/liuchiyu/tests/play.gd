@@ -6,7 +6,7 @@ extends SceneTree
 ## 打法：
 ##   none = 完全不放神蹟（家豪自己打）
 ##   hint = 照開場的提示放（每一關一個很簡單的「看得懂提示的人會這樣玩」的程式，見 _hint_*）
-## 戰局照遊戲裡一樣每 1/60 秒算一步（_physics_process），鏡頭不動；風向直接給，不靠滑鼠。
+## 戰局照遊戲裡一樣每 1/60 秒算一步（_physics_process），鏡頭不動；直接點擊機關的世界座標。
 ## 不寫玩家存檔：stage_id 留空，共用程式就不會記「這一關過了」。
 ## 截圖給評審看：-- --shots=<資料夾>（不能加 --headless；要在背景開視窗：open -g -n -a <Godot.app> --args …）
 ##   每 SHOT_EVERY 秒拍一張，鏡頭擺在家豪和最近的農夫後上方（像玩家飛在旁邊看）；Player 換成不鎖游標的版本
@@ -16,11 +16,9 @@ const DT := 1.0 / 60.0
 const MAX_FIGHT := 150.0         # 一局最多打幾秒（遊戲內時間）
 const AFTER_WIN := 40.0          # 打贏之後再跑幾秒（讓家豪去拿星星）
 const ROCK_GUST := 5.0           # 跟 stage_1/battle.gd 一樣：風要吹在離滾石多近
-const STAGE1_BASIN := Vector2(0.0, 1.0)
 
 var bt
 var fails := 0
-var _held := {}                  # 道具 → 這一步之前有沒有在吹（第一步要傳 fresh = true）
 var _bot := {}                   # 打法程式自己記的東西（每局清掉）
 var _clock := 0.0                # 這一局跑了幾秒（打贏之後戰局的 time 就停了，打法程式看這個）
 const SHOT_EVERY := 2.0
@@ -61,7 +59,6 @@ func _clear_meta() -> void:
 
 func _play(n: int, plan: String) -> void:
 	_clear_meta()
-	_held.clear()
 	_bot = {}
 	_clock = 0.0
 	_shot_next = 0.5
@@ -188,32 +185,18 @@ func _tick() -> void:
 	_clock += DT
 	bt._physics_process(DT)
 	bt._process(DT)
-	_release_unused()
 
 # ---------------------------------------------------------------- 神蹟的操作
 
-var _blowing := {}               # 這一步有在吹的道具
-
-## 按住風吹 p（風向 dir）。跟遊戲裡按住左鍵一樣：每一步叫一次 hold_step()
-func _blow(p: Vector3, dir: Vector3) -> void:
+func _blow(p: Vector3) -> void:
 	var i: int = bt.skill_index("wind")
 	if i < 0:
 		return
-	var it = bt.items[i]
-	var d := Vector3(dir.x, 0.0, dir.z)
-	if d.length() < 0.01:
-		return
-	it.hold_step(bt, p, d.normalized(), DT, not _held.get(it, false))
-	_held[it] = true
-	_blowing[it] = true
-
-## 這一步沒在吹的道具：放開（下一次再吹就是 fresh）
-func _release_unused() -> void:
-	for it in _held.keys():
-		if _held[it] and not _blowing.get(it, false):
-			it.hold_end(bt)
-			_held[it] = false
-	_blowing.clear()
+	bt.select_skill(i)
+	if bt.phase == bt.Phase.RUNNING:
+		bt.cast(i, p)
+	else:
+		bt._post_win_click(p)
 
 ## 按一下雷劈在 p。打贏之後共用程式不收道具，跟遊戲裡一樣直接叫道具自己的 cast()
 func _bolt(p: Vector3) -> bool:
@@ -234,8 +217,8 @@ func _farmers() -> Array:
 # ---------------------------------------------------------------- 照提示玩
 
 ## 打法程式照「普通人」的速度玩，不是一格之內把所有機關都用掉：
-##   開打後 START_AT 秒才開始動手（先飛、先瞄）；每做完一件事（劈一下、吹倒一棵樹、吹一下滾石／沙地）要等 GAP 秒才做下一件；
-##   看到農夫踩進水灘之類的機會，要 REACT 秒才反應過來。按住不放的（吹風車、吹岩漿球）一直吹到做完為止。
+##   開打後 START_AT 秒才開始動手（先觀察場地）；每做完一件事（劈一下、吹倒一棵樹、吹一下滾石／沙地）要等 GAP 秒才做下一件；
+##   看到農夫踩進水灘之類的機會，要 REACT 秒才反應過來。
 const START_AT := 2.0
 const GAP := 1.2
 const REACT := 0.4
@@ -258,66 +241,30 @@ func _bot_step(n: int, plan: String) -> void:
 		3:
 			_hint_3()
 
-## 第一小關（提示：吹沙地、吹滾石、吹風車）：
-##   先對著風車一直吹，風向朝著離風車大約 9 公尺（葉片飛出去的距離）的那個農夫；
-##   風車飛掉之後，滾石停著的時候朝「在滾石前面」的農夫吹；
-##   有農夫在追家豪就吹他旁邊的沙地，讓他看不見；
-##   打贏之後：等雷把河邊的枯樹劈開，再朝河的方向吹倒它（拿到星星之後）
 func _hint_1() -> void:
+	if not _ready_to_act():
+		return
 	if bt._won():
-		if bt.world.tree_struck() and not bt.world.bridge_ready() and bt._star_done:
-			_blow(bt.world.dead_tree_pos(), Vector3(0.0, 0.0, -1.0))
+		if bt.world.tree_in_reach(bt.world.dead_tree_pos()) and bt.world.tree_struck() and bt._star_done:
+			_blow(bt.world.dead_tree_pos())
+			_acted()
 		return
-	var fs := _farmers()
-	if fs.is_empty() or (not _ready_to_act() and not _bot.get("mill", false)):
-		return
-	var mill: Vector3 = bt.world.windmill_pos()
-	if not bt._mill_gone:
-		_bot["mill"] = true        # 按住不放，一直吹到葉片飛出去
-		var best = null
-		var bd := INF
-		for f in fs:
-			var d := absf(bt.flat_dist(f.pos, mill) - 9.0)
-			if d < bd:
-				bd = d
-				best = f
-		_blow(mill, _flat(best.pos - mill))
-		return
-	if _bot.get("mill", false):
-		_bot["mill"] = false
+	if not bt._mill_blown:
+		_blow(bt.world.windmill_pos())
 		_acted()
 		return
-	# 滾石：朝在它前面、而且是往盆地裡面那一側的農夫吹
-	if not bt._rock_rolling:
-		var rp := Vector3(bt._rock_pos.x, 0.0, bt._rock_pos.y)
-		var inward := Vector2(STAGE1_BASIN - bt._rock_pos).normalized()
-		for f in fs:
-			var d := _flat(f.pos - rp)
-			if d.length() < 3.0:
-				continue
-			var d2 := Vector2(d.x, d.z).normalized()
-			if d2.dot(inward) >= 0.3:
-				_blow(rp, d)
-				_acted()
-				return
-	# 沙地（提示：沙子會飛向下風處的人）：農夫站在某塊沙地旁邊就朝他吹（看不見的人家豪會去偷襲）
-	for f in fs:
+	for f in _farmers():
 		if f.data.get("blind_t", 0.0) > 0.0 or bt._sand_immune.has(f):
 			continue
-		for s in bt._sand:
-			if s.cd > 0.0:
-				continue
-			var dir := _flat(f.pos - s.pos)
-			if dir.length() < 0.5 or dir.length() > 7.0:
-				continue
-			_blow(s.pos, dir)
-			_acted()
-			return
+		for sand in bt._sand:
+			if sand.cd <= 0.0 and bt.flat_dist(f.pos, sand.pos) <= 7.0:
+				_blow(sand.pos)
+				_acted()
+				return
+	if not bt._rock_rolling:
+		_blow(Vector3(bt._rock_pos.x, 0.0, bt._rock_pos.y))
+		_acted()
 
-## 第二小關（提示：雷劈開枯樹 → 按住風吹倒壓人；敵人踩進水灘就用雷劈）：
-##   農夫踩進水灘（而且家豪不在那一灘裡）一下子，就劈那一灘；
-##   農夫走到一棵還站著的枯樹旁邊：先劈開，下一次再朝他吹倒（家豪在倒下來那一條上就不吹）；
-##   農夫都倒了：劈崖壁上那棵枯樹砸守門員
 func _hint_2() -> void:
 	if bt._won():
 		return
@@ -354,26 +301,19 @@ func _hint_2() -> void:
 			if not t.struck:
 				_bolt(t.pos)
 			else:
-				_blow(t.pos, d)
+				_blow(t.pos)
 			_acted()
 			return
 	if fs.is_empty() and not bt._gate.is_empty() and bt._gate.fall < 0.0:
 		_bolt(w.gate_tree_mid())
 		_acted()
 
-## 第三小關（提示：雷劈火山口，再用風把岩漿塊吹向敵人）：
-##   沒有岩漿球在飛就劈火山；岩漿球噴出來之後一直朝目標吹，飄到目標上方附近就放開，讓它掉下去（掉到落地為止都不再吹）。
-##   目標：還有農夫就打離家豪最近的農夫；騎士落地、特寫拍完之後打騎士；都倒了就丟進湖裡鋪路拿星星
+## 切換雷和風，各點火山一次。
 func _hint_3() -> void:
 	var w = bt.world
 	if bt._bombs.is_empty():
-		if _bot.get("drop", false):
-			_bot["drop"] = false
-			_acted(0.8)
 		if not _ready_to_act():
 			return
-		# 提示裡也有：對著沙地吹風，下風處的敵人看不見（沒有岩漿球在飛的時候才吹，不然會把岩漿球吹走）
-		# 看不見的農夫，家豪會自己去偷襲他
 		if not bt._won():
 			var sand_targets := _farmers()
 			for k in bt.enemies:
@@ -385,111 +325,20 @@ func _hint_3() -> void:
 				for sd in bt._sand:
 					var dir := _flat(f.pos - sd.pos)
 					if sd.cd <= 0.0 and dir.length() > 0.5 and dir.length() < 7.0:
-						_blow(sd.pos, dir)
+						_blow(sd.pos)
 						_acted(0.6)
 						return
-		if _target_3() == null or bt._boss_cut >= 0.0:
-			return        # 特寫的時候鏡頭被借走，劈不到火山
+		if bt._boss_cut >= 0.0:
+			return
+		if bt._won():
+			if bt._star_done or not bt._bridge.is_empty():
+				return
+		elif _farmers().is_empty():
+			var boss = bt._nearest_foe(bt.bird.pos)
+			if not boss or not boss.data.get("landed", false) or not bt._knight_can_hurt(boss):
+				return
 		_bolt(w.volcano_top())
 		_acted()
-		return
-	if _bot.get("drop", false):
-		return        # 已經放開了：讓它掉下去
-	var target = _target_3()
-	if target == null:
-		return
-	var b: Dictionary = bt._bombs[0]
-	var bp: Vector3 = b.pos
-	var hv := _flat(b.vel)
-	var high: float = bp.y - w.height_at(bp.x, bp.z)
-	# 目標會走：看他這一步走了多少，猜岩漿球掉到地上的時候他會在哪（掉下去大約要 sqrt(2h/14) 秒）
-	var fall := sqrt(2.0 * maxf(high, 0.0) / 14.0) + 0.1
-	var aim: Vector3 = target
-	var who: Array = _bot.get("who", [])
-	if not who.is_empty():
-		# 瞄的是一個人或兩個人中間：用他們的平均位置這一步移動多少，猜他們會走到哪
-		var mid := Vector3.ZERO
-		for f in who:
-			mid += f.pos / float(who.size())
-		var prev: Vector3 = _bot.get("who_prev", mid)
-		var vel: Vector3 = _flat((mid - prev) / DT)
-		_bot["who_prev"] = mid
-		aim = target + vel * fall
-	# 放開之後它還會順著原本的速度滑一段才停（stage_3 的 BOMB_DRAG = 8）：算好會落在哪
-	var v := hv.length()
-	var ts := minf(fall, v / 8.0)
-	var land := _flat(bp) + (hv.normalized() * (v * ts - 4.0 * ts * ts) if v > 0.01 else Vector3.ZERO)
-	var to := _flat(aim - bp)
-	if _bot.get("wait_land", false):
-		# 飛機來了：岩漿球先托在豪王的落點上空，等他落地再放
-		_blow(bp, to if to.length() > 0.05 else Vector3(1, 0, 0))
-		return
-	var near_bird: bool = bt.flat_dist(bt.bird.pos, land) < 4.2 and not bt._won()
-	if (b.vel as Vector3).y <= 0.0 and land.distance_to(_flat(aim)) <= 1.2:
-		# 家豪就在旁邊（岩漿也會燙到他）、或豪王還躺著：先托著不放，等一下再放
-		if (near_bird or _bot.get("wait_up", false)) and high > 2.0:
-			_blow(bp, to if to.length() > 0.05 else Vector3(1, 0, 0))
-			return
-		if not near_bird:
-			_bot["drop"] = true
-			return
-	if near_bird and high <= 2.0:
-		# 托不住了，家豪又在底下：往家豪的反方向吹開，丟在旁邊
-		var away := _flat(bp - bt.bird.pos)
-		_blow(bp, away if away.length() > 0.05 else Vector3(1, 0, 0))
-		return
-	_blow(bp, to if to.length() > 0.05 else Vector3(1, 0, 0))
-
-## 記下現在瞄的是誰（換人的話重新量他的速度）
-func _set_who(list: Array) -> void:
-	if _bot.get("who_last", []) != list:
-		_bot.erase("who_prev")
-	_bot["who_last"] = list
-	_bot["who"] = list
-
-## 第三小關現在要把岩漿球丟到哪裡（null = 現在不用丟）
-func _target_3() -> Variant:
-	_bot["wait_up"] = false
-	_bot["who"] = []
-	if not bt._won():
-		# 第二顆星（一顆岩漿球燙到兩個農夫）：有兩個農夫靠得夠近、又不在家豪身邊，就瞄他們中間
-		var fs := _farmers()
-		for i in fs.size():
-			for j in range(i + 1, fs.size()):
-				var a = fs[i]
-				var c = fs[j]
-				var mid: Vector3 = (a.pos + c.pos) * 0.5
-				if bt.flat_dist(a.pos, c.pos) <= 5.0 and bt.flat_dist(mid, bt.bird.pos) > 4.5:
-					_set_who([a, c])
-					return mid
-		# 離家豪最近、但不在家豪身邊（岩漿也會燙到家豪）的農夫；都黏在家豪身邊就挑最近的
-		var best = null
-		var bd := INF
-		for f in _farmers():
-			var d: float = bt.flat_dist(f.pos, bt.bird.pos)
-			var score := d if d > 3.8 else d + 100.0
-			if score < bd:
-				bd = score
-				best = f
-		if best != null:
-			_set_who([best])
-			return best.pos
-		_bot["wait_land"] = false
-		for f in bt.enemies:
-			if not f.alive() or f.kind != "knight":
-				continue
-			if f.data.get("landed", false):
-				# 被燙倒、還沒爬起來的時候也先把下一顆岩漿球送到他上空（等他站起來再放，見 _hint_3）
-				_bot["wait_up"] = not bt._knight_can_hurt(f)
-				_set_who([f])
-				return f.pos
-			if bt._drop_t >= 0.0:
-				# 飛機已經飛過來了：先把岩漿球送到他的落點上空等著
-				_bot["wait_land"] = true
-				return bt._drop_spot()
-		return null
-	if bt._star_done or not bt._bridge.is_empty():
-		return null
-	# 打贏之後：丟進湖裡，從西岸往小島一顆一顆鋪過去
-	var c: Vector3 = bt._lake_center()
-	return c + Vector3(-1.0, 0.0, 0.0) * maxf(5.0 - 2.4 * float(bt._stones.size()), 0.0)
+	elif _ready_to_act() and not bt._bombs[0].has("target"):
+		_blow(w.volcano_top())
+		_acted()

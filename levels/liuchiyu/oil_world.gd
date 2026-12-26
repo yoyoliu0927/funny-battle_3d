@@ -1,13 +1,13 @@
 extends "res://scripts/world/arena_world.gd"
 ## 劉起佑版的「油畫」美術：秋天的樹林，滿地落葉都是一筆一筆的顏料，
-## 樹幹是直向的深色筆觸，整個畫面再過一層油畫濾鏡。小關的 world.gd 改成 extends 這個檔案就會套用。
+## 樹幹是直向的深色筆觸，保留物件本身的筆觸，人物和場地使用清晰的原始渲染。小關的 world.gd 改成 extends 這個檔案就會套用。
 ## 只換外觀，遊玩範圍、牆、障礙物、地形高度都跟原本一樣。
 
 const GROUND_SHADER := preload("res://levels/liuchiyu/shaders/oil_ground.gdshader")
 const TRUNK_SHADER := preload("res://levels/liuchiyu/shaders/oil_trunk.gdshader")
 const LEAF_SHADER := preload("res://levels/liuchiyu/shaders/oil_leaf.gdshader")
 const SKY_SHADER := preload("res://levels/liuchiyu/shaders/oil_sky.gdshader")
-const FILTER_SHADER := preload("res://levels/liuchiyu/shaders/oil_filter.gdshader")
+
 
 ## 葉子的顏色（黃、橘為主，一點紅和綠）
 const LEAF_COLORS := [
@@ -135,7 +135,7 @@ func _leaf_areas() -> Array:
 func _build_distant_layers() -> void:
 	pass        # 遠處被金色的薄霧蓋住
 
-# ---------------------------------------------------------------- 光線、天空、濾鏡
+# ---------------------------------------------------------------- 光線、天空
 
 func _build_extra() -> void:
 	_apply_look()
@@ -144,7 +144,6 @@ func _build_extra() -> void:
 		_build_sea()
 	_build_ground_leaves()
 	_build_falling_leaves()
-	_build_filter.call_deferred()
 
 func _apply_look() -> void:
 	var main := get_parent()
@@ -171,7 +170,7 @@ func _apply_look() -> void:
 		env.fog_sun_scatter = 0.12
 		env.fog_sky_affect = 0.0
 		env.volumetric_fog_enabled = false
-		env.ssao_enabled = false        # 過了油畫濾鏡幾乎看不出來，省下來
+		env.ssao_enabled = false
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED      # 材質都不反光，不用每一幀更新天空的反射圖
 		env.glow_enabled = true
 		env.glow_intensity = 0.12
@@ -196,58 +195,21 @@ func _apply_look() -> void:
 		sun.directional_shadow_max_distance = 80.0
 		_sun = sun
 	_apply_time()
-	_lighten_viewport()
 
-## 整個畫面最後都會過油畫濾鏡（邊緣本來就糊成一筆一筆的），不需要 4 倍的多重取樣反鋸齒：
-## 在這個大關裡改用便宜的 FXAA，離開關卡時還原成專案原本的設定（不影響別人的大關）
-## 3D 畫面用 100% 的解析度算：之前降到 85% 再放大，疊上濾鏡之後整個畫面會霧霧的。
-## 想省效能可以把 RENDER_SCALE 調低（濾鏡的筆觸間距會跟著縮，放大回來之後筆觸大小不變）。
-const RENDER_SCALE := 1.0
-## 油畫濾鏡的筆觸間距（螢幕像素）。越大筆觸越粗、畫面越糊；原本是 2.0，降到 1.3 讓細節清楚一點。
-const FILTER_SPREAD := 1.3
-var _vp_saved := {}
+	# 保留場景原有的材質，桌面版以原生解析度繪製，離開島嶼時還原。
+	if not OS.has_feature("web"):
+		get_tree().process_frame.connect(_native_resolution, CONNECT_ONE_SHOT)
 
-func _lighten_viewport() -> void:
-	var vp := get_viewport()
-	if vp == null or not _vp_saved.is_empty():
-		return
-	_vp_saved = {"msaa": vp.msaa_3d, "ssaa": vp.screen_space_aa, "scale": vp.scaling_3d_scale}
-	vp.msaa_3d = Viewport.MSAA_DISABLED
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
-	vp.scaling_3d_scale = RENDER_SCALE
+var _saved_scale := -1.0
+
+func _native_resolution() -> void:
+	if is_inside_tree() and get_parent() == get_tree().current_scene:
+		_saved_scale = get_viewport().scaling_3d_scale
+		get_viewport().scaling_3d_scale = 1.0
 
 func _exit_tree() -> void:
-	var vp := get_viewport()
-	if vp != null and not _vp_saved.is_empty():
-		vp.msaa_3d = _vp_saved["msaa"]
-		vp.screen_space_aa = _vp_saved["ssaa"]
-		vp.scaling_3d_scale = _vp_saved["scale"]
-	_vp_saved = {}
-
-## 油畫濾鏡：一片貼在鏡頭前面的全螢幕面。介面（CanvasLayer）不受影響。
-func _build_filter() -> void:
-	var main := get_parent()
-	if main == null:
-		return
-	var cam := main.get_node_or_null("Player/Head/Camera3D") as Camera3D
-	if cam == null:
-		cam = get_viewport().get_camera_3d()
-	if cam == null or cam.has_node("OilFilter"):
-		return
-	var quad := MeshInstance3D.new()
-	quad.name = "OilFilter"
-	var qm := QuadMesh.new()
-	qm.size = Vector2(2.0, 2.0)
-	quad.mesh = qm
-	var m := ShaderMaterial.new()
-	m.shader = FILTER_SHADER
-	m.set_shader_parameter("spread", FILTER_SPREAD * RENDER_SCALE)     # 3D 解析度降低時筆觸間距跟著縮，放大回來大小不變
-	m.render_priority = -100        # 最先畫，血條、視野扇形這些半透明的東西才會蓋在上面
-	quad.material_override = m
-	quad.extra_cull_margin = 16000.0
-	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	quad.position = Vector3(0, 0, -1.0)
-	cam.add_child(quad)
+	if _saved_scale > 0.0 and get_viewport():
+		get_viewport().scaling_3d_scale = _saved_scale
 
 # ---------------------------------------------------------------- 石頭懸崖
 

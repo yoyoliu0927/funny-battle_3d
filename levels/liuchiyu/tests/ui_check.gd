@@ -60,15 +60,24 @@ func _mouse(at: Vector2, down: bool) -> void:
 	ev.pressed = down
 	root.push_input(ev, true)
 
+func _click_world(p: Vector3) -> void:
+	var at: Vector2 = bt.camera.unproject_position(p)
+	_move(at)
+	_mouse(at, true)
+	_mouse(at, false)
+
 func _move(at: Vector2) -> void:
 	var ev := InputEventMouseMotion.new()
 	ev.position = at
 	root.push_input(ev, true)
 
 func _tab(down: bool) -> void:
+	_key(KEY_TAB, down)
+
+func _key(code: Key, down: bool) -> void:
 	var ev := InputEventKey.new()
-	ev.physical_keycode = KEY_TAB
-	ev.keycode = KEY_TAB
+	ev.physical_keycode = code
+	ev.keycode = code
 	ev.pressed = down
 	root.push_input(ev, true)
 
@@ -139,7 +148,7 @@ func _stage1() -> void:
 		if bt._gift_playing() and int(bt._gift.i) < 0:
 			break
 	_check("開打之後夜晚的介紹不會在打架中跳出來", not (bt._gift_playing() and int(bt._gift.i) < 0) and not bt._night_shown, "（看了 %.1f 秒）" % t)
-	# 經過視窗輸入流程，測起點、方向和 R 重來後是否仍為固定俯視。
+	# 經過視窗輸入流程，測 C、Tab 切換、單擊和重來後的鏡頭。
 	bt.reset()
 	bt.start()
 	var pose: Transform3D = bt.camera.global_transform
@@ -149,7 +158,7 @@ func _stage1() -> void:
 	bt.player.global_position += Vector3(2, 1, -3)
 	_mouse(vs * 0.5, true)
 	_mouse(vs * 0.5, false)
-	_check("查看時不會誤吹", not bt._dragging and bt.casts.is_empty())
+	_check("查看時不會誤吹", bt.casts.is_empty())
 	_tab(true)
 	_tab(false)
 	_check("再按 Tab 回到同一個俯視位置", not bt._exploring and not bt.player.looking and bt.camera.global_transform.is_equal_approx(pose))
@@ -159,17 +168,34 @@ func _stage1() -> void:
 	_check("長按 Tab 放開即返回", not bt._exploring and not bt.player.is_physics_processing())
 	var rock: Vector3 = bt._aim_targets()[0].pos + Vector3.UP
 	var from: Vector2 = bt.camera.unproject_position(rock)
-	var toward := Vector3(-5, 0, -4)
 	_mouse(from, true)
 	_tick()
-	_check("只按住還沒拖曳不會誤吹", bt._dragging and not bt._rock_rolling)
-	_move(bt.camera.unproject_position(rock + toward))
-	_tick(2)
-	_check("風從滾石起吹，水平方向跟著拖曳", bt._rock_rolling and bt._rock_dir.dot(toward.normalized()) > 0.999 and bt._rock_dir.y == 0)
-	_check("吹風時鏡頭不移動", bt.camera.global_transform.is_equal_approx(pose))
-	bt.reset()
-	_check("重來取消吹風，仍是俯視", not bt._dragging and not bt.player.is_physics_processing() and bt.camera.global_transform.is_equal_approx(pose))
+	_check("點下就啟動滾石", bt._rock_rolling and bt.casts.size() == 1)
+	_move(bt.camera.unproject_position(bt.world.windmill_pos()))
+	_tick(24)
+	_check("按著移到別的機關不會再施放", bt.casts.size() == 1 and not bt._mill_blown)
 	_mouse(from, false)
+	_check("施放時鏡頭不移動", bt.camera.global_transform.is_equal_approx(pose))
+	_click_world(bt.world.windmill_pos() + Vector3.UP * 4.0)
+	_tick(80)
+	_check("單擊風車後放手，葉片仍會自動飛出", bt._mill_gone)
+	for follow in [true, false]:
+		_key(KEY_C, true)
+		_key(KEY_C, false)
+		for j in 100:
+			bt._hero_view._process(DT)
+		_check("C 切換跟拍家豪" if follow else "C 返回全場", bt._hero_view.following == follow and not bt._hero_view.busy and bt.camera.global_transform.is_equal_approx(pose) != follow)
+		if follow:
+			_check("跟拍時家豪不會擋住準心", bt._aimed_person() != bt.bird and bt._aim_screen() == vs * 0.5)
+			_tab(true)
+			_tab(false)
+			_tab(true)
+			_tab(false)
+			for j in 100:
+				bt._hero_view._process(DT)
+			_check("從跟拍進入 Tab 查看後回到家豪身後", bt._hero_view.following and not bt._exploring and not bt._hero_view.busy)
+	bt.reset()
+	_check("重來恢復全場", not bt.player.is_physics_processing() and bt.camera.global_transform.is_equal_approx(pose))
 	# 準心：開打後指著農夫 → 紅色 ✕；指著空地 → 一般的圈
 	bt.reset()
 	bt.start()
@@ -279,7 +305,7 @@ func _stage1() -> void:
 	bt.on_blinded(bt.enemies[0])
 	_check("隔一陣子再吹到，換一種說法", bt._dialog.text != "" and not bt._dialog.text.ends_with(first_line), "（%s）" % bt._dialog.text)
 	# 沙：少少幾十道細長、深一點的沙流，順著飛的方向拉長
-	bt._sand_burst(bt._sand[0], Vector3(1, 0, 0))
+	bt._sand_burst(bt._sand[0])
 	var ps: CPUParticles3D = null
 	for c in bt.fx_root.get_children():
 		if c is CPUParticles3D and c.mesh == bt._sand_mesh:
@@ -363,9 +389,26 @@ func _stage2_gift() -> void:
 	_mouse(wind_slot, false)
 	_check("點選道具格切換到風，不會誤放雷", bt._held_id() == "wind" and bt.casts.is_empty())
 
+	bt.select_skill(bt.skill_index("thunder"))
+	var tree: Vector3 = bt._trees[bt.BRIDGE_TREE].pos + Vector3.UP * 3.0
+	_click_world(tree)
+	_tick(15)
+	bt.select_skill(bt.skill_index("wind"))
+	_click_world(tree)
+	_check("雷、風各點一次海岸的樹就搭橋", bt._trees[bt.BRIDGE_TREE].bridge)
+
 func _stage3() -> void:
 	_clear_meta()
 	await _load(3)
+	bt.start()
+	var top: Vector3 = bt.world.volcano_top()
+	bt.select_skill(bt.skill_index("thunder"))
+	_click_world(top)
+	_tick(50)
+	bt.select_skill(bt.skill_index("wind"))
+	_click_world(top)
+	_check("雷、風各點一次火山口，岩漿球自動飛向敵人", not bt._bombs.is_empty() and bt._bombs[0].has("target"))
+	bt.reset()
 	var pose: Transform3D = bt.camera.global_transform
 	bt.start()
 	for e in bt.enemies:
@@ -474,6 +517,6 @@ func _stage1_todo() -> void:
 	_tick(int(20.0 / DT))
 	bt._tick_next_slip()
 	_check("打贏 20 秒後還看得到「吹倒枯樹」的紙條和箭頭", bt._next_slip != null and bt._next_slip.visible and bt._tree_mark.visible)
-	bt.world.wind_gust(bt.world.dead_tree_pos(), Vector3(0, 0, -1))
+	_click_world(bt.world.dead_tree_pos() + Vector3.UP * 2.0)
 	bt._tick_next_slip()
 	_check("樹倒了就收掉", bt._next_slip != null and not bt._next_slip.visible and not bt._tree_mark.visible)

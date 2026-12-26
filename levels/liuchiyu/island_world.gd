@@ -109,7 +109,7 @@ const GATE_LEAN := 0.96                    # 還長在崖壁上的時候，樹�
 ## 第一小關的滾石：一開始在哪（那一小關的座標，東南邊的平台上）、多大
 const ROCK_HOME := Vector2(8.624, 8.168)
 const ROCK_RADIUS := 1.7
-## 河邊的枯樹（島座標，在第一小關這一岸）：朝河的方向吹風就會倒下去變成橋
+## 河邊的枯樹（島座標，在第一小關這一岸）：用風點一下枯樹就會倒下去變成橋
 const BRIDGE_X := 46.0
 const BRIDGE_TREE_H := 11.0
 ## 鏡頭可以飛出島外多遠
@@ -1484,15 +1484,15 @@ func _build_dead_tree() -> void:
 		m.set_shader_parameter("burnt", 1.0)
 		_dead_tree.rotation.x = -PI * 0.5
 
-## 風吹過來（風道具會叫這個）：p 是準心的位置，dir 是風向。回傳要顯示給玩家的話（沒有就空字串）
-func wind_gust(p: Vector3, dir: Vector3) -> String:
+## 風吹過來（風道具會叫這個）：p 是準心的位置。回傳要顯示給玩家的話（沒有就空字串）
+func wind_gust(p: Vector3) -> String:
 	if _dead_tree == null or _tree_fall >= 0.0:
 		return ""
 	var tp := dead_tree_pos()
 	if Vector2(p.x - tp.x, p.z - tp.z).length() > 6.5:
 		return ""
-	if not _tree_struck or dir.z > -0.45:
-		return ""        # 還沒被雷劈開、或是風不是朝河的方向：吹不倒
+	if not _tree_struck:
+		return ""        # 還沒被雷劈開：吹不倒
 	_tree_fall = 0.0
 	if _smoke:
 		_smoke.emitting = false
@@ -1558,7 +1558,7 @@ func lightning_strike(p: Vector3) -> String:
 	_smoke.scale_amount_max = 1.8
 	_smoke.position = tp + Vector3(0.0, 3.6, 0.0)
 	add_child(_smoke)
-	return "枯樹被劈開了！現在朝河的方向吹風"
+	return "枯樹被劈開了！現在用風點一下枯樹"
 
 ## 下雨／雨停：天色變暗、霧變濃（雨絲是雨道具自己畫的）
 func set_rain(on: bool) -> void:
