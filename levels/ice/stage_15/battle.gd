@@ -26,6 +26,14 @@ func _checklist() -> Array:
 		{"id": "clean_fall2", "text": "沒碰雪人進洞", "hint": "兩人同時到交叉點"},
 	]
 
+## 新手引導（格式見 levels/forest/do_guide.gd）
+func _tutorial_steps() -> Array:
+	return [
+		{"key": "Tab", "say": "按住，從正上方看秒數", "why": "兩個人同時走到交叉點，才撞得到", "done": func(): return _top_cam != null and _top_cam.current},
+		{"item": "banana", "at": ground(Vector3(5.0, 0, -3.4)), "r": 0.8, "why": "阿火自己一片就夠了"},
+		{"start": true, "say": "剩下的換你放，放好就開始"},
+	]
+
 func _how_to() -> String:
 	return "同時到才撞得到 [Tab]"
 

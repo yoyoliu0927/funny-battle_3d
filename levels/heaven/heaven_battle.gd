@@ -60,8 +60,21 @@ func _needs_turntable() -> bool:
 
 # ================================================================== 設定、重來
 
+## 神獸的金粉永遠面向鏡頭，會忽略父節點的縮放：共用的預熱（web_perf.gd）把它放到鏡頭前面時，
+## 畫面正中央會閃一個大方塊。只縮小預熱用的那一份，場景裡的金粉不變（霧山 island_battle.gd 也是這樣做）
+func _watch_warm_root(node: Node) -> void:
+	if node.name in [&"WebPerfWarm", &"WebPerfWarmLit"]:
+		node.child_entered_tree.connect(_shrink_warm_effect)
+
+func _shrink_warm_effect(node: Node) -> void:
+	if node is CPUParticles3D and node.mesh is QuadMesh:
+		var quad := node.mesh.duplicate() as QuadMesh
+		quad.size = Vector2.ONE * 0.0005
+		node.mesh = quad
+
 func _level_setup() -> void:
 	super()
+	camera.child_entered_tree.connect(_watch_warm_root)
 	chase_avoids_holes = true         # 追人的攔截線會繞開雲洞，也會繞開畫門和醒著的陸吾（見 _crosses_hole）
 	var specs := _enemy_specs()
 	for i in enemies.size():
@@ -235,7 +248,8 @@ func _tick_slide(f: Fighter, dt: float) -> void:
 		sfx("pop")
 		mark("door")
 		# 鏡頭跟到出口那一邊
-		if _follow == f and _cut_cam != null and _cut_cam.current:
+		if _follow == f and _cut_cam != null and (_cut_cam.current or _inset_on()):
+			_shot_word = "從另一扇門出來了！"
 			_cut_to(f.pos + (o.dir as Vector3) * 0.9 + Vector3(0, 1.2, 0), _follow_off, 1.6)
 		return
 	if r.kind == "gaze":
@@ -971,7 +985,7 @@ const FEED_ICON := "res://levels/ice/assets/blender/rescue/feed_icon.png"
 static var _stickers := {}
 
 ## 圓形的米色貼紙、咖啡色框（跟場上的對話框同一套），中間放一個道具圖示。
-## no＝右下角掛一個紅底白叉的小圓（畫法照 ice_tutorial.gd 的 "+no"）；tail＝底下一個小尖角，指著下面的東西
+## no＝右下角掛一個紅底白叉的小圓；tail＝底下一個小尖角，指著下面的東西
 static func _sticker(icon_path: String, no := false, tail := false) -> ImageTexture:
 	var key := "%s|%s|%s" % [icon_path, no, tail]
 	if _stickers.has(key):
@@ -1079,15 +1093,20 @@ func _level_visuals() -> void:
 		})
 	# 特寫鏡頭貼著畫門、宮燈的時候，先把它藏起來（不然木架、燈柱會擋掉半個畫面）
 	var cut := _cut_cam != null and _cut_cam.current
+	var small := _inset_on()            # 小照片：只從照片裡拿掉，主畫面照樣看得到
 	var lns = world.get("lantern_nodes")
 	if lns is Array:
 		for ln in lns:
 			if ln != null and is_instance_valid(ln):
-				(ln as Node3D).visible = not (cut and _cut_cam.global_position.distance_to((ln as Node3D).global_position + Vector3(0, 1.5, 0)) < 3.4)
+				var near_l: bool = (cut or small) and _cut_cam.global_position.distance_to((ln as Node3D).global_position + Vector3(0, 1.5, 0)) < 3.4
+				(ln as Node3D).visible = not (cut and near_l)
+				_inset.main_only(ln, small and near_l)
 	for d in _doors():
 		var dn = d.get("node")
 		if dn != null and is_instance_valid(dn):
-			(dn as Node3D).visible = not (cut and _cut_cam.global_position.distance_to((d.pos as Vector3) + Vector3(0, 1.6, 0)) < 4.2)
+			var near_d: bool = (cut or small) and _cut_cam.global_position.distance_to((d.pos as Vector3) + Vector3(0, 1.6, 0)) < 4.2
+			(dn as Node3D).visible = not (cut and near_d)
+			_inset.main_only(dn, small and near_d)
 
 ## 冰雪島收尾時有企鵝滑去撞人，仙境沒有
 func _plan_bumps() -> void:
@@ -1232,3 +1251,20 @@ func slow_rusher(name: String, spawn: Vector3, rush: Array, delay: float, boss :
 	d["delay"] = delay
 	d["boss"] = boss
 	return d
+
+## 特寫的鏡頭跟主角中間有小吃攤：棚子會擋掉半張照片 → 沿著原本的方向往前推，推過攤子
+func _clear_off(target: Vector3, off: Vector3) -> Vector3:
+	var a := Vector2(target.x, target.z)
+	var flat := Vector2(off.x, off.z)
+	var keep := 1.0
+	for z in world.zones:
+		if String(z.get("type", "")) != "stall" or flat.length() < 0.1:
+			continue
+		var q := Vector2(z.pos.x, z.pos.z)
+		var n := Geometry2D.get_closest_point_to_segment(q, a, a + flat)
+		var side := n.distance_to(q)
+		if side < STALL_R:
+			keep = minf(keep, (n.distance_to(a) - sqrt(STALL_R * STALL_R - side * side)) / flat.length())
+	return off * clampf(keep, 0.45, 1.0)
+
+const STALL_R := 2.3             # 攤子（含棚子）多寬

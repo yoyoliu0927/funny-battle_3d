@@ -53,28 +53,18 @@ func _enemy_specs() -> Array:
 
 ## 新手教學：只講這一關新的東西——狼外婆。前兩關學過的不再重講。
 func _tutorial_steps() -> Array:
-	var door := ground(escape_point)
-	var hero_at := func(): return bird.pos + Vector3(0, 0.6, 0)
-	var wolf_at := func(): return tut_enemy("狼外婆").pos + Vector3(0, 1.0, 0)
 	return [
-		{"pic": ["at:0,1.2", "to", "ok"], "say": "目標：把家豪送進木屋，救出小紅帽。\n小紅帽撐不了多久，天黑之前要救出來。",
-			"spot": [Vector3(0, 1.2, 0.5)], "r": 3.6, "look": Vector3(0, 0, 2.0)},
-		{"pic": ["who:狼外婆", "to", "no"], "say": "狼外婆守著小紅帽。\n家豪直接進門會被拍出來！",
-			"spot": [wolf_at], "r": 1.6, "look": wolf_at},
-		{"pic": ["icon:chirp", "to", "who:狼外婆"], "say": "家豪走到門口時，在門口放鳥叫：\n狼外婆會轉頭看 2.5 秒，家豪就趁這時候溜進去救人！",
-			"spot": [door, wolf_at], "r": 1.5, "look": door},
-		{"pic": ["hero", "to", "icon:chirp"], "say": "太早放沒用——2.5 秒一下子就過了。\n準備階段放的鳥叫，開打那一刻就叫完了。"},
-		{"pic": ["key:2", "to", "icon:guide"], "say": "按 2 拿起引路點，插在木屋門口。\n家豪不會自己進屋，要靠旗子帶他去。",
-			"spot": [door], "r": 1.5, "look": door,
-			"wait": _tut_guide_at_door,
-			"help_after": 12.0, "help_say": "準心對到發亮的圈圈裡（木屋的門口），再按左鍵。"},
-		{"pic": ["icon:bucket", "to", "who:抽菸1"], "say": "這關抽菸的人菸癮更大：開打前先用水桶\n淋濕他旁邊的樹，三種道具這關都用得到。",
-			"spot": [func(): return tut_enemy("抽菸1").pos + Vector3(0, 1.0, 0)], "r": 2.4, "look": func(): return tut_enemy("抽菸1").pos + Vector3(0, 1.0, 0)},
-		{"pic": ["hero", "to", "who:伐木2"], "say": "外面還有伐木的人和抽菸的人，\n用前兩關學的對付他們。",
-			"spot": [hero_at], "r": 1.3},
-		{"pic": ["key:Enter"], "say": "準備好了就按 Enter 開打！\n打輸了按 R 重來；按 T 再看一次教學。",
-			"spot": ["start"], "wait": "start"},
+		{"item": "guide", "at": ground(Vector3(0.0, 0, 3.2)), "r": 1.4, "why": "把家豪帶到木屋門口，小紅帽在裡面"},
+		{"item": "bucket", "at": ground(Vector3(8.0, 0, 1.5)), "r": 2.0, "why": "先淋濕抽菸的人旁邊"},
+		{"start": true, "say": "開始，其他的旗子你決定"},
+		{"run": true, "slow": true, "item": "decoy", "at": _tut_wolf, "r": 1.6, "act": "就是現在，放！", "why": "狼外婆轉頭看，家豪就趁機溜進去"},
 	]
+
+## 引導：家豪走到木屋門口、狼外婆還守著的時候，鳥叫放在門口；時機沒到＝null
+func _tut_wolf() -> Variant:
+	if hood_saved or not _wolf_guarding() or not bird.alive() or flat_dist(bird.pos, escape_point) > 3.5:
+		return null
+	return ground(Vector3(0, 0, 4.0))
 
 func _objectives() -> Array:
 	return [
@@ -82,12 +72,6 @@ func _objectives() -> Array:
 		{"id": "burnt_le_0", "text": "一棵樹都沒燒掉（水桶）", "end": true},
 		{"id": "chop", "text": "小紅帽得救前打倒伐木的人"},
 	]
-
-func _tut_guide_at_door() -> bool:
-	for g in guides:
-		if not g.used and flat_dist(g.pos, escape_point) < 2.6:
-			return true
-	return false
 
 func _prepare_hint() -> String:
 	return "小紅帽有倒數！砍倒加燒掉的樹超過 7 棵就輸"      # 目標（救出小紅帽）寫在左上角的目標卡，這裡只補提醒和輸的條件

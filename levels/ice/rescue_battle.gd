@@ -147,13 +147,13 @@ func _how_to() -> String:
 func _tutorial_texts() -> Array:
 	return []
 
-# ---------------------------------------------------------------- 新手教學（前三關；格式見 ice_tutorial.gd）
+# ---------------------------------------------------------------- 新手引導：帶玩家真的放一次（格式見 levels/forest/do_guide.gd）
 
-const IceTutorial := preload("res://levels/ice/ice_tutorial.gd")
-var tut: IceTutorial
+const DoGuide := preload("res://levels/forest/do_guide.gd")
+var tut: DoGuide
 static var _ice_tut_seen := {}       # 這次開遊戲已經看完（或跳過）教學的關卡
 
-## 這一關的新手教學步驟；空陣列＝沒有教學（第 4 關以後）
+## 這一關的引導步驟；空陣列＝沒有
 func _tutorial_steps() -> Array:
 	return []
 
@@ -169,10 +169,10 @@ func _start_tut() -> void:
 	var list := _tutorial_steps()
 	if list.is_empty():
 		return
-	tut = IceTutorial.new()
-	tut.name = "IceTutorial"
+	tut = DoGuide.new()
+	tut.name = "DoGuide"
 	add_child(tut)
-	tut.finished.connect(func(): _ice_tut_seen[key] = true)
+	tut.finished.connect(func(_skipped): _ice_tut_seen[key] = true)
 	tut.begin(self, list)
 
 ## 給教學步驟用的小工具
@@ -182,52 +182,139 @@ func tut_enemy(n: String) -> Fighter:
 			return f
 	return null
 
-## 某個人頭頂上方一點（箭頭指人時用）
-func tut_head(n: String) -> Callable:
-	return func():
-		var f := tut_enemy(n)
-		return null if f == null else f.pos + Vector3(0, 2.9, 0)
+# ---------------------------------------------------------------- 視角（按 C）和拍立得特寫
 
-## 某個人紅線的第 k 段的中點（k 從 0 開始）
-func tut_seg(n: String, k: int) -> Callable:
-	return func():
-		var f := tut_enemy(n)
-		if f == null:
-			return null
-		var pts := _raw_route(f)
-		if k + 1 >= pts.size():
-			return null
-		return ground(((pts[k] as Vector3) + (pts[k + 1] as Vector3)) * 0.5)
+const HeroView := preload("res://levels/forest/hero_view.gd")
+const PhotoInset := preload("res://levels/forest/photo_inset.gd")
+var hero_view: Node
+var _inset: CanvasLayer          # 開打後的特寫：旁邊的小照片，主畫面不切走
+var _shot_word := ""             # 下一張照片底下寫的字
+var _view_hint: Control
 
-## 家豪黃線的第 k 段的中點
-func tut_bird_seg(k: int) -> Callable:
-	return func():
-		var pts: Array = [bird.start_pos]
-		for p in path:
+func _build_view_toggle() -> void:
+	super()
+	hero_view = HeroView.new()
+	hero_view.name = "HeroView"
+	hero_view.setup(player, camera, func() -> Vector3: return bird.node.global_position if bird else player.global_position, _view_area)
+	hero_view.back = 7.0             # 冰雪島的人是 Q 版大頭：站遠一點，兩邊衝過來的工人才看得到
+	hero_view.up = 2.0
+	hero_view.tilt = -0.46
+	hero_view.running = func() -> bool: return phase != Phase.PREPARE
+	hero_view.facing = _bird_heading
+	hero_view.floor_y = func(x: float, z: float) -> float: return world.height_at(x, z)
+	hero_view.foes = func() -> Array:
+		return enemies.filter(func(f): return f.alive()).map(func(f): return f.pos)
+	hero_view.prep_back = 12.5       # 準備時按 C：站遠一點、往下看，他前面的湖面和紅線都看得到
+	hero_view.prep_tilt = -0.72
+	hero_view.pose = _all_pose
+	hero_view.blocked = func() -> bool:
+		return phase == Phase.ENDED or defeat_shown or _demo_playing or (_cut_cam != null and _cut_cam.current) or (_top_cam != null and _top_cam.current)
+	add_child(hero_view)
+	_inset = PhotoInset.new()
+	_inset.name = "PhotoInset"
+	_inset.setup(world, bird.node, _keep_clear)
+	add_child(_inset)
+
+## 看全場＝一進關的構圖：從斜上方往下看，紅線、黃線、冰洞和所有人剛好裝滿畫面，看得出東西要放哪裡。
+## （原本的 camera_start 站得低又遠，畫面有一半是家豪腳下的雪地，紅線擠成一小條）
+const ALL_PITCH := -0.86
+
+func _all_pose() -> Transform3D:
+	var pts: Array = [bird.start_pos + Vector3(0, 1.8, 0), bird.start_pos + Vector3(0, 0, 1.0), (world.cage as Vector3) + Vector3(0, 2.6, 0)]
+	for f in enemies:
+		pts.append(f.start_pos + Vector3(0, 2.6, 0))
+		for p in f.get_meta("rush", []):
 			pts.append(ground(p))
-		pts.append(world.cage)
-		if k + 1 >= pts.size():
-			return null
-		return ground(((pts[k] as Vector3) + (pts[k + 1] as Vector3)) * 0.5)
+	for q in world.ponds:
+		pts.append(ground(Vector3(q.center.x, 0, q.center.y)))
+	var d: Vector3 = world.camera_look - world.camera_start
+	return hero_view.fit_pose(pts, atan2(-d.x, -d.z), ALL_PITCH, [0.05, 0.05, 0.12, 0.2])   # 下面多留一點給引導的紙條
 
-## 準心正對著紅線（手上拿香蕉皮）
-func tut_aiming_route() -> bool:
-	return _aim_on_route
+## 一進關就站到「看全場」的位置
+func _start_view() -> void:
+	if hero_view != null and phase == Phase.PREPARE and not hero_view.busy and not hero_view.following:
+		hero_view._place_player(_all_pose())
 
-## 準心對著紅線、而且預告的結果是 text（例如 "冰洞"、"咚"、"守衛"）
-func tut_aim_says(text: String) -> bool:
-	return _aim_on_route and _aim_results.any(func(r): return String(r.get("text", "")) == text)
+## 家豪要往哪走：準備時、剛起步還沒轉過去的時候看路線的下一點，走起來之後看他自己面向哪
+func _bird_heading() -> float:
+	var to: Vector3 = world.cage
+	if path_i < path.size():
+		to = ground(path[path_i])
+		if flat_dist(to, bird.pos) < 1.0:
+			to = ground(path[path_i + 1]) if path_i + 1 < path.size() else world.cage
+	if bird.state in ["lifted", "fly", "dead"] or flat_dist(to, bird.pos) < 0.3:
+		return bird.yaw
+	return atan2(to.x - bird.pos.x, to.z - bird.pos.z)
 
-## 準心對著紅線、而且白色箭頭的終點停在某個人身上（第 2 關起預告的字都寫「停」，所以看終點的位置）
-func tut_aim_hits(n: String) -> bool:
-	var o := tut_enemy(n)
-	if o == null or not _aim_on_route:
-		return false
-	return _aim_results.any(func(r): return r.has("end") and flat_dist(r.end as Vector3, o.pos) < HIT_R + 0.6)
+## 照片不能蓋到的地方 [畫面上的點, 多重要]：家豪、他接下來要走的路、籠子、正在滑的人
+func _keep_clear() -> Array:
+	var out: Array = []
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return out
+	var add := func(p: Vector3, w: float) -> void:
+		if not cam.is_position_behind(p):
+			out.append([cam.unproject_position(p), w])
+	add.call(bird.pos + Vector3(0, 0.9, 0), 6.0)
+	add.call(bird.pos + Vector3(0, 2.4, 0), 6.0)
+	var from: Vector3 = bird.pos
+	for i in range(path_i, path.size() + 1):
+		var to: Vector3 = ground(path[i]) if i < path.size() else world.cage
+		for k in 3:
+			add.call(from.lerp(to, (k + 1) / 3.0), 2.0)
+		from = to
+	add.call((world.cage as Vector3) + Vector3(0, 1.5, 0), 2.0)
+	for f in enemies:
+		if f.alive():
+			add.call(f.pos + Vector3(0, 1.2, 0), 2.0 if f.state == "kslide" else 1.0)
+	return out
 
-## 這一輪放了幾個某種道具
-func tut_used(id: String) -> int:
-	return casts.filter(func(c): return String(c.id) == id).size()
+## 開打中的特寫用小照片；被抓走、過關才整個畫面切過去（那就是結局了）
+func _use_inset() -> bool:
+	return _inset != null and phase == Phase.RUNNING and bird.state != "lifted" and not defeat_shown
+
+func _inset_on() -> bool:
+	return _inset != null and _inset.live
+
+func _inset_sort() -> void:
+	var lines: Array = [_path_line, _route_line, _peel_line, _bird_ring]
+	for e in _labels:
+		lines.append(e.node)
+		if e.get("burst") != null:
+			lines.append(e.burst)
+	_inset.sort_layers(lines)
+	# 場邊的小擺設本來特寫時會收起來（會擋鏡頭）：現在只從照片裡拿掉
+	var props = world.get("_clutter")
+	if props is Array:
+		for n in props:
+			if n != null and is_instance_valid(n):
+				_inset.main_only(n, true)
+
+## 家豪站在照片的鏡頭前面：比主體近、又在畫面裡，會變成一大顆黑球
+func _bird_in_lens() -> bool:
+	var fwd := -_cut_cam.global_basis.z
+	var mid: Vector3 = bird.node.global_position + Vector3(0, 0.95, 0)
+	var v := mid - _cut_cam.global_position
+	var depth := v.dot(fwd)
+	return depth > 0.0 and (depth < (_cut_look - _cut_cam.global_position).dot(fwd) - 0.8 or v.length() < 2.8)
+
+func _update_view_hint(cut: bool) -> void:
+	if hero_view == null or _ui2 == null:
+		return
+	if _view_hint == null:
+		_view_hint = hero_view.key_hint(17)
+		_ui2.add_child(_view_hint)
+		_view_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		_view_hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		_view_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		_view_hint.offset_right = -36
+		_view_hint.offset_bottom = -8
+	_view_hint.visible = not cut and phase != Phase.ENDED and not defeat_shown and not _demo_playing
+
+func help_list() -> Array:
+	var rows := super()
+	rows.append(["C", "跟著家豪／看全場"])
+	return rows
 
 ## 按 H 的說明彈窗：換成冰雪島的規則（共用的預設寫的是別的玩法）
 func _hero_logic_text() -> String:
@@ -589,7 +676,8 @@ func _level_setup() -> void:
 		UISkin.pill(hint, Color(0.1, 0.13, 0.2, 0.75), Color(1, 1, 1, 0.35), Color(1, 1, 1))
 	_skin_hud()
 	_hint_until = Time.get_ticks_msec() + 3000
-	_start_tut.call_deferred()      # 前三關的新手教學（HUD 都建好之後才開始）
+	_start_view.call_deferred()
+	_start_tut.call_deferred()      # 新手引導（HUD 都建好之後才開始）
 	_warm_fx.call_deferred()        # 特效先做一次，第一次撞上、落水時才不會卡（見 _warm_fx）
 
 # ---------------------------------------------------------------- 預熱：特效第一次出現不要卡
@@ -740,6 +828,8 @@ func _level_reset() -> void:
 	_done.clear()
 	_summary_pending = false
 	_cut_t = 0.0
+	if _inset:
+		_inset.clear()
 	_ended_t = 0.0
 	_caught_by = ""
 	_catcher = null
@@ -938,6 +1028,8 @@ func _star_toast(text: String) -> void:
 		_star_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
 		_star_box.offset_bottom = -150
 	(_star_box.find_child("T", true, false) as Label).text = text
+	_star_box.offset_bottom = -34.0 if hero_view != null and hero_view.following else -150.0      # 跟著家豪看的時候，他就站在原本的位置
+	_star_box.offset_top = _star_box.offset_bottom
 	_star_box.visible = true
 	_star_box.reset_size()
 	_star_until = _clock + 1.5
@@ -953,7 +1045,7 @@ func _update_buttons(cut: bool) -> void:
 		sbx.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		sbx.grow_vertical = Control.GROW_DIRECTION_BEGIN
 		sbx.offset_right = -36
-		sbx.offset_bottom = -40
+		sbx.offset_bottom = -46
 		_start_box = sbx
 		var rbx := HBoxContainer.new()
 		rbx.add_theme_constant_override("separation", 8)
@@ -1839,7 +1931,10 @@ func _level_step(dt: float) -> void:
 	if _cut_t > 0.0:
 		_cut_t -= dt
 		if _cut_t <= 0.0:
-			camera.make_current()
+			if _cut_cam.current:
+				camera.make_current()
+			if _inset:
+				_inset.finish()
 	if not bird.alive() or bird.air > 0.5 or bird.state == "lifted":
 		return
 	for f in enemies:
@@ -1969,6 +2064,7 @@ func make_slip(f: Fighter, what := "香蕉皮") -> void:
 				break         # 已經有整段都拍得清楚的：不用放寬（一樣短的時候，嚴格那一輪先找到的優先）
 		# 他是腳朝前滑：鏡頭在側面偏前一點，拍得到嚇壞的臉和亂揮的手
 		_follow_off = pick
+		_shot_word = "%s滑倒了！" % f.name
 		_cut_to(t0, _follow_off, dur)
 		_follow = f
 		_slowmo_until = Time.get_ticks_msec() + 300
@@ -2169,6 +2265,7 @@ func _tick_slide(f: Fighter, dt: float) -> void:
 					var side := sdir.cross(Vector3.UP)
 					if camera and side.dot(camera.global_position - mid) < 0.0:
 						side = -side
+					_shot_word = "差一點！"
 					_cut_smart(mid + Vector3(0, 1.5, 0), side * 5.8 + Vector3(0, 1.1, 0) + sdir * 0.8, 1.3, false, [0.0, 0.3, -0.3, 0.6, -0.6])
 					_slowmo_until = Time.get_ticks_msec() + 800
 					_miss_hold_until = Time.get_ticks_msec() + 950
@@ -2219,6 +2316,7 @@ func _impact_cut(f: Fighter, o: Fighter) -> void:
 	var pr: Array = predict_slide(o, sd)
 	if not pr.is_empty():
 		left = flat_dist(o.pos, pr.back().end) / SLIDE_SPEED + 1.2
+	_shot_word = "連環撞！"
 	_cut_to(tgt, off, maxf(left, 1.6), 52.0)
 	_follow = o
 	_follow_off = off * 1.25
@@ -2240,18 +2338,29 @@ func _snow_cut(f: Fighter) -> void:
 			break
 	_soft_cam = false
 	f.data.vis_yaw = atan2(pick.x, pick.z)       # 坐下來的時候臉朝鏡頭（只是外觀）
+	_shot_word = "雪人頭扣上去了！"
 	_cut_to(tgt, pick * 5.2 + Vector3(0, -0.5, 0), 1.5, 50.0)
+
+## 特寫鏡頭被場景的東西擋住時往前推（丹穴山的小吃攤會覆寫）
+func _clear_off(_target: Vector3, off: Vector3) -> Vector3:
+	return off
 
 func _cut_to(target: Vector3, offset: Vector3, sec: float, fov := 60.0) -> void:
 	_follow = null
 	if silent or _cut_cam == null or not is_inside_tree():
 		return
 	_cut_cam.fov = fov
-	_cut_cam.global_position = target + offset
+	_cut_cam.global_position = target + _clear_off(target, offset)
 	_cut_cam.look_at(target, Vector3.UP)
-	_cut_cam.make_current()
 	_cut_t = sec
 	_cut_look = target
+	if _use_inset():
+		_inset_sort()
+		_inset.shoot(_cut_cam, _shot_word)
+		return
+	if _inset:
+		_inset.clear()
+	_cut_cam.make_current()
 
 # ---------------------------------------------------------------- 每一畫面
 
@@ -2272,15 +2381,22 @@ func _process(dt: float) -> void:
 		_catch_cut = []
 		_catch_stage(who)
 	var cut := _cut_cam != null and _cut_cam.current
-	if cut and _follow != null and phase == Phase.RUNNING and _follow.state == "kslide":
+	if (cut or _inset_on()) and _follow != null and phase == Phase.RUNNING and _follow.state == "kslide":
 		var sd3: Vector3 = _follow.data.get("sdir", Vector3.ZERO)
 		var tgt3: Vector3 = _follow.pos + sd3 * 0.9 + Vector3(0, 1.2, 0)
 		var pusher = _follow.data.get("hit_by")
 		if pusher != null and (pusher as Fighter).state == "kslide":
 			tgt3 = (_follow.pos + (pusher as Fighter).pos) * 0.5 + sd3 * 0.3 + Vector3(0, 1.3, 0)
-		_cut_cam.global_position = _cut_cam.global_position.lerp(tgt3 + _follow_off, 0.25)
+		_cut_cam.global_position = _cut_cam.global_position.lerp(tgt3 + _clear_off(tgt3, _follow_off), 0.25)
 		_cut_cam.look_at(tgt3, Vector3.UP)
 		_cut_look = tgt3
+	if _inset_on():
+		_inset.track(_cut_cam, _bird_in_lens())
+		for e in _labels:                  # 照片開著的時候才跳出來的字
+			if is_instance_valid(e.node):
+				(e.node as VisualInstance3D).layers = PhotoInset.MAIN_ONLY
+				if e.get("burst") != null and is_instance_valid(e.burst):
+					(e.burst as VisualInstance3D).layers = PhotoInset.MAIN_ONLY
 	if phase == Phase.PREPARE:
 		# 瞄準飼料時黃線當場彎過準星（守衛的紅箭頭、攔截虛線都跟著重算）；沒在瞄就是放好的那一條
 		var prev = feed_pos
@@ -2339,6 +2455,7 @@ func _process(dt: float) -> void:
 			d.visible = false
 	_update_aim_marker(cut)
 	_update_buttons(cut)
+	_update_view_hint(cut)
 	_update_tries(cut)
 	_finale_update()
 	if _toast_label and _toast_label.visible:
@@ -3095,6 +3212,7 @@ func _stop_slide(f: Fighter, msg: String) -> void:
 				var away: Vector3 = (camera.global_position - f.pos) if camera else Vector3(0, 0, 1)
 				away.y = 0.0
 				away = away.normalized() if away.length() > 0.1 else Vector3.BACK
+				_shot_word = "倒栽進雪堆！"
 				_cut_smart(f.pos + Vector3(0, 1.45, 0), away * 3.5 + Vector3(0, 0.4, 0), 1.6)
 				return
 	super(f, msg)
@@ -5280,6 +5398,8 @@ func _bird_visuals(vcam: Camera3D) -> void:
 			var sway := sin(_clock * 9.0) * 0.1
 			n.global_position = (hand as Vector3) + out * 0.17 * BIRD_K - Vector3(0, HOOD_Y * BIRD_K, 0)
 			n.rotation = Vector3(0.0, atan2(out.x, out.z) + sway, sway * 0.6)
+	elif phase == Phase.PREPARE and hero_view != null and hero_view.following:
+		n.rotation.y = _bird_heading()       # 跟在他後面看的時候：背對鏡頭，面向等一下要走的路
 	elif phase == Phase.PREPARE and vcam:
 		var d := vcam.global_position - n.global_position
 		n.rotation.y = atan2(d.x, d.z)
@@ -5367,6 +5487,7 @@ func _face_cut(f: Fighter, sec: float) -> void:
 		ctr /= float(group.size())
 		tgt = ctr + Vector3(0, 1.0, 0)
 		cam_pos = ctr + pick * 5.6 + Vector3(0, 1.0 + TRIO_CAM_H, 0)
+	_shot_word = "撲通！" if group.size() < 2 else "撲通、撲通！"
 	_cut_to(tgt, cam_pos - tgt, sec)
 	for e in group:
 		e.data.sunk_yaw = atan2(cam_pos.x - e.pos.x, cam_pos.z - e.pos.z)

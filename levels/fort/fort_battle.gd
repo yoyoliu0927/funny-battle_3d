@@ -244,7 +244,7 @@ const TUT_PAGES := [
 	# 按鍵表分成兩頁：基本的五個（第一次進關時用畫面下方的引導一步一步教，不跳這頁）；其他的需要時才提示。按 H 兩頁都看得到
 	{"id": "controls", "title": "基本操作", "controls": [["MOUSE", "轉視角"], ["W／A／S／D", "飄移"], ["1／2／3", "選神蹟"], ["LMB", "施放"], ["Enter", "開打"]],
 		"body": "你是一個飄在空中的幽靈，只能從旁觀察、偷偷降下神蹟幫家豪。\n\n準備階段先把神蹟佈置好，再按 Enter 開打。"},
-	{"id": "controls_more", "title": "其他按鍵", "controls": [["Space", "上升"], ["Shift", "下降"], ["Tab", "俯看全場"], ["R", "重試"], ["M", "回地圖"], ["H", "再看一次說明"]],
+	{"id": "controls_more", "title": "其他按鍵", "controls": [["Space", "上升"], ["Shift", "下降"], ["C", "跟著家豪／看全場"], ["Tab", "俯看全場"], ["R", "重試"], ["M", "回地圖"], ["H", "再看一次說明"]],
 		"body": "這些不用一開始就記住。\n\n用得到的時候，畫面下方會提示一次；忘了就按 H。"},
 	{"id": "auto", "title": "家豪會自己行動", "icon": preload("res://assets/ui/jiahao_portrait.png"),
 		"body": "不用畫路線：家豪會自己去吃飼料、去打最近的人類。\n\n寶箱、梯子、大砲他不會自己去，要撒飼料把他引過去。
@@ -804,7 +804,8 @@ func _ready() -> void:
 	_build_preview()
 	_build_hud()
 	_build_defeat()
-	add_child(preload("res://levels/fort/closeup_cam.gd").new())   # 搞笑特寫鏡頭（射出去、落水）
+	_closeup = preload("res://levels/fort/closeup_cam.gd").new()   # 搞笑特寫鏡頭（射出去、落水）
+	add_child(_closeup)
 	_build_pause_menu()
 	_build_view_toggle()
 	_build_music()
@@ -1405,6 +1406,89 @@ func _build_view_toggle() -> void:
 		if crosshair:
 			crosshair.visible = not on)
 	add_child(view)
+	_build_hero_view()
+
+const HeroView := preload("res://levels/forest/hero_view.gd")      # 按 C：跟著家豪／看全場（五個大關共用）
+var hero_view: Node
+var _closeup: Node               # 搞笑特寫（closeup_cam.gd）
+var _corner_row: HBoxContainer
+
+func _build_hero_view() -> void:
+	hero_view = HeroView.new()
+	hero_view.name = "HeroView"
+	hero_view.setup(player, camera, func() -> Vector3: return bird.node.global_position, _view_area)
+	hero_view.back = 6.4
+	hero_view.running = func() -> bool: return phase != Phase.PREPARE
+	# 卡在砲管裡：砲口跟著準心轉，家豪又跟著砲口轉——鏡頭不能再跟著他轉，不然會自己一直轉下去
+	hero_view.facing = func() -> float: return player.global_rotation.y + PI if bird.state == "cannon" else bird.yaw
+	hero_view.floor_y = func(x: float, z: float) -> float: return world.height_at(x, z)
+	hero_view.foes = func() -> Array:
+		var out := []
+		for f in farmers:
+			if f.alive() and f.node.visible:
+				out.append(f.node.global_position)
+		return out
+	hero_view.clear_dist = _clear_dist
+	hero_view.pose = func() -> Transform3D:
+		return hero_view.crowd_pose(bird.yaw + PI if phase == Phase.PREPARE else player.global_rotation.y, 26.0, 13.0, 26.0, 0.8)
+	hero_view.blocked = _view_borrowed
+	hero_view.borrowed = func() -> bool: return _intro_i >= 0 or _exit_t >= 0.0 or _cut_t >= 0.0
+	hero_view.yield_to = func() -> bool: return view != null and (view.busy or view.overview)
+	if _corner_row:
+		var h: Control = hero_view.key_hint(17)
+		_corner_row.add_child(h)
+	add_child(hero_view)
+
+## 鏡頭正被別人借走（進場、過關走出去、炮塔升起、大砲特寫、輸贏的畫面）：先不能按 C
+func _view_borrowed() -> bool:
+	return _intro_i >= 0 or _exit_t >= 0.0 or _exit_delay > 0.0 or _cut_t >= 0.0 or phase == Phase.ENDED or defeat_shown \
+		or (_closeup != null and _closeup.active) or (_tut != null and _tut.is_open()) \
+		or (view != null and (view.busy or view.overview))
+
+## 跟在家豪後面時：從他身上往鏡頭看，幾公尺之後會撞到城牆、炮塔或山坡
+func _clear_dist(from: Vector3, to: Vector3) -> float:
+	var full := from.distance_to(to)
+	var best: float = hero_view.ground_clear(from, to)
+	# 牆有厚度、頂上有垛口、兩端的柱子比判定線多出一截：看視線碰到「牆靠家豪那一面」時有沒有比牆頂高。
+	# 左右各多看一條（這兩條才把柱子算進去，走過門洞時正中間那條是通的），轉角才不會擋住他半邊
+	var side := Vector3(to.z - from.z, 0, from.x - to.x).normalized() * 0.9
+	for off in [Vector3.ZERO, side, -side]:
+		var p := Vector2(from.x, from.z) + Vector2(off.x, off.z) * 0.3
+		var q := Vector2(to.x + off.x, to.z + off.z)
+		var more := 0.0 if off == Vector3.ZERO else 0.8
+		for seg in world.wall_segments:
+			var along: Vector2 = (seg[1] - seg[0]).normalized() * more
+			var k := _seg_hit(p, q, seg[0] - along, seg[1] + along)
+			if k < 0.0:
+				continue
+			var near := maxf(k - world.WALL_T * 0.6 / maxf(full, 0.01), 0.0)
+			var foot := p.lerp(q, k)
+			if lerpf(from.y, to.y, near) < world.height_at(foot.x, foot.y) + world.WALL_H + 0.9:
+				best = minf(best, full * near - 0.2)
+	# 城門上面的石拱、招牌和吊起來的鐵柵門：底下和上面都看得過去，視線剛好穿過去才算擋住
+	var across: Vector2 = Vector2(-world.gate_dir.y, world.gate_dir.x) * (world.GATE_HALF_W + 1.0)
+	var g: float = _seg_hit(Vector2(from.x, from.z), Vector2(to.x, to.z), world.gate_pos - across, world.gate_pos + across)
+	if g >= 0.0:
+		var gy: float = world.height_at(world.gate_pos.x, world.gate_pos.y) + world.WALL_H
+		var thick: float = world.WALL_T * 0.5 / maxf(full, 0.01)
+		var y0 := lerpf(from.y, to.y, maxf(g - thick, 0.0))
+		var y1 := lerpf(from.y, to.y, minf(g + thick, 1.0))
+		if maxf(y0, y1) > gy - 1.2 and minf(y0, y1) < gy + 2.2:
+			best = minf(best, full * g - world.WALL_T * 0.5 - 0.5)
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(to.x, to.z)
+	for t in towers:
+		if t.state != "stand":
+			continue
+		var c: Vector2 = t.pos
+		var r: float = float(t.radius) + 0.4
+		var n := Geometry2D.get_closest_point_to_segment(c, a, b)
+		if n.distance_to(c) >= r or a.distance_to(c) < r:          # 家豪站在塔頂上：不用躲
+			continue
+		var k2 := (n.distance_to(a) - sqrt(r * r - n.distance_squared_to(c))) / maxf(a.distance_to(b), 0.01)
+		if lerpf(from.y, to.y, k2) < (t.node as Node3D).global_position.y + float(t.height) + 0.6:
+			best = minf(best, full * k2 - 0.3)
+	return best
 
 ## 俯看要裝進畫面的範圍：要塞的橢圓院子（2-3 再加上東邊的院子）
 func _view_area() -> Rect2:
@@ -5227,6 +5311,7 @@ func _build_hud() -> void:
 	crow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	corner.add_child(crow)
 	crow.add_child(UIStyle.key_hint("H", "?", 13))
+	_corner_row = crow
 	UIStyle.outline_hint_labels(crow)
 	_start_btn = _make_start_button()
 	layer.add_child(_start_btn)
@@ -5751,20 +5836,93 @@ func _tut_pages() -> Array:
 					row[0] = keys
 			return p2)
 
-## 只自動跳出「這關有、玩家還沒學會」的頁面（記在存檔的 [mechanics]）；按 H 隨時可以看這關全部的頁面
+## 一進關：不跳說明卡，直接在場上帶玩家做一次（levels/forest/do_guide.gd）。
+## 完整的說明都還在，按 H 隨時看得到這關全部的頁面（_tut_pages()）
 func start_tutorial() -> void:
 	if _tut_seen:
 		return
 	_tut_seen = true
-	# 按鍵表和道具頁不在這裡跳：按鍵用畫面下方的引導邊做邊學，道具頁等玩家第一次選到它才跳（_explain_skill）
-	var fresh := _tut_pages().filter(func(pg): return not FortProgress.known(pg.id) and not String(pg.id) in JIT_PAGES)
-	if fresh.is_empty():
-		_start_coach()
+	_start_guide()
+
+const DoGuide := preload("res://levels/forest/do_guide.gd")
+var tut: DoGuide
+static var _guide_done := {}         # 這次開遊戲已經做完（或跳過）引導的小關
+
+## 引導教開砲時放慢一點（要塞的戰局程式原本沒有慢動作，跟其他大關的 battle_base.gd 同名、給 do_guide.gd 用）
+var _slow_by: Object = null
+func begin_slow_motion(scale: float, who: Object = null) -> bool:
+	if _slow_by != null and _slow_by != who:
+		return false
+	_slow_by = who
+	Engine.time_scale = clampf(scale, 0.05, 1.0)
+	return true
+
+func end_slow_motion(who: Object = null) -> void:
+	if _slow_by != null and _slow_by == who:
+		_slow_by = null
+		Engine.time_scale = 1.0
+
+func tut_on() -> bool:
+	return tut != null and tut.active()
+
+func _start_guide() -> void:
+	var st := int(world.get("stage"))
+	if (_scripted() and not Engine.has_meta("fort_tut_force")) or phase != Phase.PREPARE or _guide_done.has(st):
 		return
-	_coach_pending = true
-	_tut_fresh = fresh.map(func(pg): return pg.id)
-	_tut.set_pages(fresh)
-	_set_tut_step(0)
+	var list := _guide_steps(st)
+	if list.is_empty():
+		return
+	tut = DoGuide.new()
+	tut.name = "DoGuide"
+	add_child(tut)
+	tut.finished.connect(func(_skipped):
+		_guide_done[st] = true
+		if not _auto_run():
+			FortProgress.mark_known(["controls"]))
+	tut.begin(self, list)
+
+## 進場鏡頭、過場在播：引導先等著
+func guide_wait() -> bool:
+	return _intro_i >= 0 or _cut_t >= 0.0 or _exit_t >= 0.0
+
+func _guide_steps(st: int) -> Array:
+	match st:
+		0:
+			return [
+				{"item": "feed", "at": _ground(Vector3(-12.0, 0, 3.2)), "r": 1.3, "view": "all", "why": "家豪會跑去吃，剛好繞到守衛背後"},
+				{"start": true, "say": "開始，看家豪偷襲"},
+			]
+		1:
+			return [
+				{"item": "feed", "at": world.cannon_bait_spot(), "r": 1.0, "view": "all", "why": "撒在砲口前，家豪會鑽進大砲裡"},
+				{"start": true, "say": "開始，等一下換你開砲"},
+				{"run": true, "slow": true, "key": "lmb", "say": "瞄準守衛，發射！", "why": "準心指哪裡，就射到哪裡", "at": _guide_shot, "r": 1.6, "view": "follow",
+					"done": func(): return bird.state == "launch"},
+			]
+		2:
+			var foot: Vector2 = towers[1].ladder
+			return [
+				{"item": "feed", "at": _ground(Vector3(foot.x, 0, foot.y)), "r": 1.0, "view": "all", "why": "撒在梯子腳下，家豪會爬上去搶下炮塔"},
+				{"start": true, "say": "另外兩座換你放，放好就開始", "why": "守衛倒了還會回來，拿下三座炮塔就贏"},
+			]
+		3:
+			return [
+				{"item": "banana", "at": _ground(Vector3(8.3, 0, -1.4)), "r": 1.2, "view": "all", "why": "丟在巡邏的路上，守衛踩到就滑倒"},
+				{"start": true, "say": "剩下的換你放，放好就開始", "why": "打倒高台上的指揮官就贏"},
+			]
+	return []
+
+## 引導：家豪卡在砲管裡的時候，指著離大砲最近、還站著的守衛；還沒進大砲＝null
+func _guide_shot() -> Variant:
+	if bird.state != "cannon":
+		return null
+	# 走到大砲旁邊、大砲後面的守衛射不到（砲口轉過去只會把家豪送到他面前）：指離砲口 5 公尺以外最近的那個
+	var m: Vector3 = world.cannon_muzzle()
+	var best: Fighter = null
+	for f in farmers:
+		if f.alive() and _flat_dist(f.pos, m) > 5.0 and (best == null or _flat_dist(f.pos, m) < _flat_dist(best.pos, m)):
+			best = f
+	return null if best == null else best.pos
 
 ## i >= 0：打開教學彈窗到第 i 頁；-1：關掉
 func _set_tut_step(i: int) -> void:
@@ -5777,11 +5935,7 @@ func _set_tut_step(i: int) -> void:
 		_tut.open(i)
 
 func _on_tut_closed() -> void:
-	if _coach_pending:
-		_coach_pending = false
-		_start_coach()           # 開場的教學看完 → 畫面下方的引導接著教
-	else:
-		_show_first_hint(_coach != "" and _coach_t >= float(STUCK_HINT.get(_coach, 0.0)))
+	_show_first_hint(_coach != "" and _coach_t >= float(STUCK_HINT.get(_coach, 0.0)))
 	if not _tut_fresh.is_empty():
 		if not _auto_run():
 			FortProgress.mark_known(_tut_fresh)   # 看過的機制記下來，其他小關不再自動跳出
@@ -5828,32 +5982,23 @@ func _show_first_hint(on: bool) -> void:
 	if _first_hint:
 		_first_hint.visible = on
 
-# ------------------------------------------------------------------ 邊做邊學的引導（畫面下方一條）
-# 第一次玩不再一次丟十幾個按鍵：一次只教一件事，玩家做到了才換下一步。
-#   look  移動滑鼠轉視角 → move  W／A／S／D 飄移 → cast  選飼料、左鍵撒下 → start  Enter 開打
-# 學會基本操作（記成 [mechanics] controls）、成功放過一次神蹟（first_cast）之後，開場就不再有引導。
-# 進階的按鍵等用得到才提示一次（記成 tip_xxx）：
-#   tip_tab     開打後家豪跑出畫面 → Tab 俯看全場
-#   tip_height  有炮塔的關卡、準備階段 → Space／Shift 飛高看清楚
-# 道具的說明頁等玩家第一次選到那個神蹟才跳（_explain_skill）。
-# 有些規則等它第一次發生才講（_explain_later）：
-#   first_strike    家豪第一次被農夫踢中（停一下讓玩家看清楚，再暫停說明）
+# ------------------------------------------------------------------ 用得到才出現的小提示（畫面下方一條）
+# 開場由新手引導帶著玩家做一次（_start_guide）；這裡只剩用得到的時候才提示一次的：
+#   tip_height  有炮塔的關卡、準備階段 → Space／Shift 飛高看清楚（記成 tip_xxx）
+# 有些規則等它第一次發生才講一句，不暫停（_explain_later）：
+#   first_strike    家豪第一次被農夫踢中
 #   commander_rage  指揮官發怒（等炮塔升起的過場播完）
 
-## "vision"（農夫的視線）、"turret"（炮塔）不自動跳：紅色扇形、地上的紅圈看了就懂，按 H 還是看得到
-const JIT_PAGES := ["controls", "controls_more", "feed", "banana", "rock", "wind", "first_strike", "commander_rage", "vision", "turret"]
 ## 弱引導：一進關畫面下方什麼都不寫。玩家卡在某一步這麼多秒（還沒做到）才淡淡提示那一步；做到了就收起來
 const STUCK_HINT := {"look": 8.0, "move": 10.0, "cast": 15.0, "start": 12.0}
 const TIP_TIME := 7.0
 var _hint_row: HBoxContainer
 var _coach := ""               # 現在的引導步驟（"" = 沒有）
 var _coach_full := false       # 這關是從第一步教起的（教完放神蹟後再提示 Enter）
-var _coach_pending := false    # 開場教學彈窗關掉後要開始引導
 var _coach_acc := 0.0
 var _coach_fwd := Vector3.ZERO
 var _coach_pos := Vector3.ZERO
 var _coach_t := 0.0
-var _arrow_t := 0.0
 var _asked := {}               # 這次已經判斷過的提示／說明（不用每一畫面讀存檔）
 var _later: Array = []         # 等著跳的說明頁 [{id, t}]
 
@@ -5866,16 +6011,7 @@ static func _scripted() -> bool:
 			return true
 	return false
 
-func _start_coach() -> void:
-	if _scripted() or phase != Phase.PREPARE:
-		return
-	if not FortProgress.known("controls"):
-		_coach_full = true
-		_coach_set("look")
-	elif casts.is_empty() and not FortProgress.known("first_cast"):
-		_coach_set("cast")       # 學會基本操作、但還沒成功放過神蹟（例如上次教到一半就離開）
-	else:
-		_coach_set("")
+
 
 func _coach_set(step: String) -> void:
 	_coach = step
@@ -5900,8 +6036,6 @@ func _coach_set(step: String) -> void:
 					_hint_row.add_child(UIStyle.mouse_hint("left", "對準地面，放一個神蹟試試看", 16))
 			"start":
 				_hint_row.add_child(UIStyle.key_hint("Enter", "佈置好了就開打，看家豪怎麼做", 16))
-			"tip_tab":
-				_hint_row.add_child(UIStyle.key_hint("Tab", "俯看全場，找到家豪（再按一次回來）", 16))
 			"tip_height":
 				_hint_row.add_child(UIStyle.key_hint("Space", "上升", 16))
 				_hint_row.add_child(UIStyle.key_hint("Shift", "下降：飛高一點，看清楚炮塔和梯子", 16))
@@ -5929,13 +6063,11 @@ func _tip_used(id: String) -> void:
 		FortProgress.mark_known([id])
 
 func _tick_coach(dt: float) -> void:
-	if _scripted() or (_tut and _tut.is_open()):
+	if _scripted() or tut_on() or (_tut and _tut.is_open()):
 		return
 	_tick_later(dt)
 	if _tut.is_open():
 		return
-	if view and view.overview:
-		_tip_used("tip_tab")
 	if Input.is_action_pressed("fly_up") or Input.is_action_pressed("fly_down"):
 		_tip_used("tip_height")
 	_coach_t += dt
@@ -5957,19 +6089,22 @@ func _tick_coach(dt: float) -> void:
 		"start":
 			if phase != Phase.PREPARE:
 				_coach_set("")
-		"tip_tab", "tip_height":
+		"tip_height":
 			if _coach_t > TIP_TIME:
 				_coach_set("")
 		"":
 			# 進階按鍵：用得到的時候才提示一次
-			var lost := phase == Phase.RUNNING and _edge_arrow != null and _edge_arrow.on
-			_arrow_t = _arrow_t + dt if lost else 0.0
-			if _arrow_t > 1.5 and _tip_new("tip_tab"):
-				_coach_set("tip_tab")
-			elif phase == Phase.PREPARE and not towers.is_empty() and FortProgress.known("controls") and _tip_new("tip_height"):
+			# 家豪跑出畫面：改由視角的小紙條提醒按 C（hero_view.gd），這裡不再教 Tab
+			if phase == Phase.PREPARE and not towers.is_empty() and FortProgress.known("controls") and _tip_new("tip_height"):
 				_coach_set("tip_height")
 
-## 某個規則第一次發生：過 delay 秒（而且沒有過場、沒有別的彈窗）再跳出那一頁說明
+## 某個規則第一次發生的時候講的那一句（不暫停、不用按；完整的說明按 H）
+const LATER_TIPS := {
+	"first_strike": "被守衛先踢到會掉一顆心：讓家豪從背後偷襲",
+	"commander_rage": "指揮官要衝過來了！等他衝空、頭暈的時候再啄",
+}
+
+## 某個規則第一次發生：過 delay 秒（而且沒有過場）再提示一句
 func _explain_later(id: String, delay: float) -> void:
 	if _scripted() or _asked.has("page_" + id):
 		return
@@ -5979,7 +6114,7 @@ func _explain_later(id: String, delay: float) -> void:
 	_later.append({"id": id, "t": delay})
 
 func _tick_later(dt: float) -> void:
-	if _later.is_empty() or _tut.is_open():
+	if _later.is_empty():
 		return
 	var it: Dictionary = _later[0]
 	it.t -= dt
@@ -5989,13 +6124,9 @@ func _tick_later(dt: float) -> void:
 	if phase == Phase.ENDED or defeat_shown:
 		_asked.erase("page_" + String(it.id))   # 這一下就輸了：下次再發生時再講
 		return
-	var pg := _tut_pages().filter(func(p): return p.id == it.id)
-	if pg.is_empty():
-		return
-	_tut_fresh = [it.id]
-	_tut.set_pages(pg)
-	_set_tut_step(0)
-	_fix_tut_glyphs()
+	_toast(LATER_TIPS.get(it.id, ""), 4.0)
+	if not _auto_run():
+		FortProgress.mark_known([it.id])
 
 var _tut_btns: Array = []
 
@@ -6005,7 +6136,7 @@ func _fix_tut_glyphs() -> void:
 		if btn and (btn.text.contains("✕") or btn.text.contains("▶") or btn.text.contains("◀")):
 			btn.text = btn.text.replace("✕", "×").replace("▶", "→").replace("◀", "←")
 
-## 戰鬥中第一次選到神蹟：不暫停、不跳卡片，只淡淡提示一句（完整說明留到準備階段、或按 H）
+## 第一次選到神蹟時的那一句（完整說明按 H）
 const SKILL_TIPS := {
 	"feed": "飼料：撒在地上，家豪會跑過去吃",
 	"banana": "香蕉皮：丟在路上，誰踩到都會滑倒",
@@ -6013,27 +6144,15 @@ const SKILL_TIPS := {
 	"wind": "風：朝準心吹，能吹偏炮塔、吹動巨石",
 }
 
-## 第一次選到某個神蹟：準備階段跳出它那一頁說明（只有一頁，看完就記成學會了）；戰鬥中只提示一句
+## 第一次選到某個神蹟：不暫停、不跳卡片，只提示一句
 func _explain_skill(id: String) -> void:
-	if _scripted() or _tut == null or _tut.is_open() or _intro_i >= 0 or phase == Phase.ENDED:
+	if _scripted() or tut_on() or _intro_i >= 0 or phase == Phase.ENDED:
 		return
 	if _asked.has("skill_" + id):
 		return
 	_asked["skill_" + id] = true
-	if FortProgress.known(id):
-		return
-	if phase == Phase.RUNNING:
-		if SKILL_TIPS.has(id):
-			_toast(SKILL_TIPS[id], 2.6)
-		return
-	var pg := TUT_PAGES.filter(func(p): return p.id == id)
-	if pg.is_empty():
-		return
-	_tut_fresh = [id]
-	_tut.set_pages(pg)
-	_show_first_hint(false)
-	_tut.open(0)
-	_fix_tut_glyphs()
+	if not FortProgress.known(id) and SKILL_TIPS.has(id):
+		_toast(SKILL_TIPS[id], 2.6)
 
 ## 沒看說明就直接用了：也算學會（不再跳說明頁）
 func _learned_skill(id: String) -> void:

@@ -112,6 +112,7 @@ func _process(_dt: float) -> void:
 		return
 	_watch()
 	if not active:
+		_follow_trees()
 		return
 	var now := Time.get_ticks_msec()
 	# 重試（回到準備階段）、輸了切到晚餐畫面、或超過保險時間：收掉特寫
@@ -293,6 +294,18 @@ func _frame(shot: Dictionary) -> void:
 	if eye.distance_to(at) > 0.05:
 		cam.look_at(at, Vector3.UP)
 	_fade_trees(eye, p + Vector3(0, 0.6, 0), 1.0)
+
+## 跟著家豪看的時候（按 C），擋在中間的樹冠也鏤空
+var _follow_cut := false
+func _follow_trees() -> void:
+	var hv = bt.get("hero_view")
+	var now := get_viewport().get_camera_3d()
+	var on: bool = hv != null and hv.following and now != null and now in [bt.camera, hv._cam]
+	if on:
+		_fade_trees(now.global_position, bt.bird.node.global_position + Vector3(0, 0.6, 0), 1.0)
+	elif _follow_cut:
+		_fade_trees(Vector3.ZERO, Vector3.ZERO, 0.0)
+	_follow_cut = on
 
 ## 擋在鏡頭和主角之間的樹冠鏤空（看得到主角）；amt = 0 就還原
 func _fade_trees(a: Vector3, b: Vector3, amt: float) -> void:

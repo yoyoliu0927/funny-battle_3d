@@ -46,6 +46,13 @@ func _checklist() -> Array:
 		{"id": "all_sunk", "text": "全員泡湯", "hint": "讓兩個工人撞在一起"},
 	]
 
+## 新手引導（格式見 levels/forest/do_guide.gd）
+func _tutorial_steps() -> Array:
+	return [
+		{"item": "banana", "at": ground(Vector3(-4.0, 0, 1.2)), "r": 0.8, "why": "先看南邊這一批：阿火滑出去，會撞上守衛甲"},
+		{"start": true, "say": "剩下的換你放，放好就開始", "why": "北邊那一批晚一點才到"},
+	]
+
 func _how_to() -> String:
 	return "分兩批來：先南邊、再北邊"
 

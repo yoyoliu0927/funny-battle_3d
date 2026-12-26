@@ -23,9 +23,11 @@ const ENGAGE := 2.55          # 家豪走到這麼近就會停下來打
 const STICKY := 4.4           # 已經開打的話，拉開到這麼遠才會回去跟引路點
 const LOCK := ["windup", "recover", "stagger", "down", "getup", "slip", "startled"]
 const Models := preload("res://levels/forest/items/models.gd")
-const ForestTutorial := preload("res://levels/forest/forest_tutorial.gd")
+const DoGuide := preload("res://levels/forest/do_guide.gd")
 const IconOverlay := preload("res://levels/forest/icon_overlay.gd")
 const ResultCard := preload("res://levels/forest/result_card.gd")
+const HeroView := preload("res://levels/forest/hero_view.gd")
+const PhotoInset := preload("res://levels/forest/photo_inset.gd")
 var _result_card: Control
 var _defeat_card: Control
 const ForestSfx := preload("res://levels/forest/forest_sfx.gd")
@@ -38,7 +40,7 @@ var _music := {}              # bgm_plan / bgm_run → AudioStreamPlayer
 var _sfx_2d := {}             # 不分位置的音效 → AudioStreamPlayer
 var _audio_wanted := false
 var _audio_task := -1
-var tut: ForestTutorial
+var tut: DoGuide
 static var _forest_tut_seen := {}    # 這次開遊戲已經看完（或跳過）教學的小關
 
 const BUTT_EVERY := 8.0       # 抽菸的人每抽這麼久彈一根菸蒂
@@ -335,7 +337,7 @@ func _cover_hotbar_stickers() -> void:
 
 # ---------------------------------------------------------------- 新手教學
 
-## 這一小關的教學步驟（格式見 forest_tutorial.gd）；空陣列＝沒有教學
+## 這一小關的教學步驟（格式見 do_guide.gd）；空陣列＝沒有教學
 func _tutorial_steps() -> Array:
 	return []
 
@@ -350,10 +352,10 @@ func _start_tut() -> void:
 		return
 	if tut != null:
 		tut.queue_free()
-	tut = ForestTutorial.new()
-	tut.name = "ForestTutorial"
+	tut = DoGuide.new()
+	tut.name = "DoGuide"
 	add_child(tut)
-	tut.finished.connect(func(): _forest_tut_seen[key] = true)
+	tut.finished.connect(func(_skipped): _forest_tut_seen[key] = true)
 	tut.begin(self, _tutorial_steps())
 
 ## 再看一次教學（T 鍵）
@@ -370,8 +372,29 @@ func tut_enemy(n: String) -> Fighter:
 			return f
 	return null
 
-func tut_selected(id: String) -> bool:
-	return not items.is_empty() and items[selected].id == id
+## 引導：家豪快走到某個人旁邊時，回傳「那個人身後」的位置（鳥叫放這裡，他就會背對家豪）；時機沒到＝null
+func tut_behind(who: String) -> Variant:
+	var f := tut_enemy(who)
+	if f == null or not f.alive() or not bird.alive() or bird.air > 0.2:
+		return null
+	var d := flat_dist(bird.pos, f.pos)
+	if d > 6.5 or d < 1.6 or f.hp < f.max_hp:
+		return null
+	var away := (f.pos - bird.pos) * Vector3(1, 0, 1)
+	var k := skill_index("decoy")
+	for a in [0.0, 0.5, -0.5, 1.0, -1.0]:
+		var q := ground(f.pos + away.normalized().rotated(Vector3.UP, a) * 2.5)
+		if placement_error(k, q) == "":
+			return q
+	return null
+
+## 引導：離家豪最近、正在燒的樹；沒有＝null
+func tut_fire() -> Variant:
+	var best = null
+	for t in grove:
+		if t.fire >= 0.0 and not t.burnt and (best == null or flat_dist(t.pos, bird.pos) < flat_dist(best, bird.pos)):
+			best = t.pos
+	return best
 
 func _plain_dark(hint: Label) -> void:
 	hint.remove_theme_stylebox_override("normal")
@@ -478,6 +501,8 @@ func _level_reset() -> void:
 		world.call("set_look", 0.0)
 	_place_goal_line()
 	_cut_off()
+	if _inset:
+		_inset.clear()
 	end_slow_motion()
 	_slow_until = 0
 	_wind_rng.seed = int(world.get("world_seed") if world.get("world_seed") != null else 0) + 55
@@ -1210,6 +1235,7 @@ func _pop(text: String, p: Vector3, c: Color) -> void:
 	l.outline_modulate = Color(0.12, 0.08, 0.04)
 	l.modulate = c
 	l.position = p
+	l.layers = PhotoInset.MAIN_ONLY      # 拍立得照片裡不要有飄字
 	spawn_timed(l, 1.3)
 	_pops.append({"node": l, "y": p.y, "ms": Time.get_ticks_msec()})
 
@@ -2056,10 +2082,20 @@ func _cut(kind: String, target: Vector3, sec: float, dist: float, height: float,
 	_cut_cam.fov = 50.0
 	_cut_cam.global_position = at
 	_cut_cam.look_at(target, Vector3.UP)
-	_cut_cam.make_current()
 	_cut_t = sec
 	_cut_gap = time + sec + CUT_GAP
 	_slow_until = Time.get_ticks_msec() + SLOWMO_MS
+	# 過關、失火輸掉（force）才整個畫面切過去；其他的在旁邊彈一張小照片，主畫面繼續看得到家豪
+	if not force and _inset != null:
+		_inset.sort_layers([_range])
+		_inset.shoot(_cut_cam, String(_cut_word.get(kind, "樹倒了！")))
+		var fwd := -_cut_cam.global_basis.z
+		var v := bird.pos + Vector3(0, 0.6, 0) - (at as Vector3)
+		_inset.track(_cut_cam, v.dot(fwd) > 0.0 and v.length() < 1.8)
+		return true
+	if _inset:
+		_inset.clear()
+	_cut_cam.make_current()
 	if _range:
 		_range.visible = false
 	return true
@@ -2114,6 +2150,8 @@ func _tick_cut(dt: float) -> void:
 
 func _cut_off() -> void:
 	_cut_t = 0.0
+	if _inset:
+		_inset.finish()
 	if _cut_cam and _cut_cam.current and camera:
 		camera.make_current()
 	if not _held_toast.is_empty():
@@ -2142,6 +2180,7 @@ func _process(dt: float) -> void:
 		return                   # 這一格剛換場景（過關前往下一關）：剩下的都不用做了
 	_poll_audio()
 	_tick_music(dt)
+	_tick_house_cut(dt)
 	_update_wind_ui()
 	if Time.get_ticks_msec() < _slow_until and phase != Phase.PREPARE:
 		begin_slow_motion(SLOWMO)
@@ -2157,6 +2196,176 @@ func _exit_tree() -> void:
 
 func _view_blocked() -> bool:
 	return super() or _cutting()
+
+# ---------------------------------------------------------------- 視角（按 C）和拍立得特寫
+
+var hero_view: Node
+var _inset: CanvasLayer          # 開打後的特寫：旁邊的小照片，主畫面不切走
+var _cut_word := {"sneak": "偷襲成功！", "drop": "菸掉在地上了！", "stomp": "踩熄了！", "spark": "菸蒂點著了！",
+	"basket": "她去看了！", "swat": "被拍飛了！"}
+
+func _build_view_toggle() -> void:
+	super()
+	hero_view = HeroView.new()
+	hero_view.name = "HeroView"
+	hero_view.setup(player, camera, func() -> Vector3: return bird.node.global_position if bird else player.global_position, _view_area)
+	hero_view.running = func() -> bool: return phase != Phase.PREPARE
+	hero_view.facing = func() -> float: return bird.yaw
+	hero_view.floor_y = func(x: float, z: float) -> float: return world.height_at(x, z)
+	hero_view.clear_dist = _clear_dist
+	hero_view.foes = func() -> Array:
+		var out := []
+		for f in enemies:
+			if f.alive():
+				out.append(f.node.global_position)
+		return out
+	hero_view.pose = _all_pose
+	hero_view.blocked = func() -> bool:
+		return phase == Phase.ENDED or defeat_shown or _cutting() or (view != null and (view.busy or view.overview))
+	hero_view.yield_to = func() -> bool: return view != null and (view.busy or view.overview)
+	if _corner_keys and _corner_keys.get_child_count() > 0:
+		# 角落只提一個視角按鍵：C 已經能看全場，Tab 俯看照樣可以按，寫在 H 的說明裡
+		if _tab_hint:
+			_tab_hint.queue_free()
+			_tab_hint = null
+		_corner_keys.get_child(0).add_child(hero_view.key_hint(17))
+	add_child(hero_view)
+	_inset = PhotoInset.new()
+	_inset.name = "PhotoInset"
+	_inset.setup(world, bird.node, _keep_clear)
+	add_child(_inset)
+
+## 照片不能蓋到的地方 [畫面上的點, 多重要]：家豪、他前面、附近的敵人
+func _keep_clear() -> Array:
+	var out: Array = []
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return out
+	var h: Vector3 = bird.pos + Vector3(0, 0.6, 0)
+	var ahead := Vector3(sin(bird.yaw), 0, cos(bird.yaw))
+	var pts := [[h, 6.0], [h + ahead * 2.0, 3.0], [h + ahead * 4.0, 2.0]]
+	for f in enemies:
+		if f.alive():
+			pts.append([f.pos + Vector3(0, 1.0, 0), 2.0 if flat_dist(f.pos, bird.pos) < 8.0 else 0.6])
+	for p in pts:
+		if not cam.is_position_behind(p[0]):
+			out.append([cam.unproject_position(p[0]), p[1]])
+	return out
+
+func _inset_on() -> bool:
+	return _inset != null and _inset.live
+
+## 跟在家豪後面時：從他身上往鏡頭看，幾公尺之後會撞到樹冠。
+## 貼近鏡頭的樹不用管：樹的著色器會自己淡掉（fade_far 3.2 公尺），為了它拉近反而一直忽遠忽近
+func _clear_dist(from: Vector3, to: Vector3) -> float:
+	var full := from.distance_to(to)
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(to.x, to.z)
+	var flat := maxf(a.distance_to(b), 0.01)
+	var best := full
+	for t in grove:
+		if t.fall > 0.0 or t.burnt:
+			continue
+		var q := Vector2(t.pos.x, t.pos.z)
+		var n := Geometry2D.get_closest_point_to_segment(q, a, b)
+		var side := n.distance_to(q)
+		if side > 0.8 or n.distance_to(b) < 2.4:
+			continue
+		var k := (n.distance_to(a) - sqrt(maxf(0.64 - side * side, 0.0))) / flat
+		if k > 0.12 and lerpf(from.y, to.y, k) < t.pos.y + 3.4:
+			best = minf(best, full * k - 0.2)
+	return best
+
+## 跟著家豪走到木屋後面、走進屋裡：把鏡頭和他中間的那塊屋頂、牆溶掉（像剖面圖），他後面的牆還在。
+## 用木屋材質本來就有的「太靠近就淡掉」，只改數字、不換著色器（網頁版不用多編一個）
+var _house_cut := 0.0            # 0＝整間都在，1＝擋住的地方全溶掉
+var _house_d := 0.0              # 鏡頭到家豪多遠：比這近的才溶
+func _tick_house_cut(dt: float) -> void:
+	if not world.has_house or hero_view == null:
+		return
+	var want := 0.0
+	var cam := get_viewport().get_camera_3d()
+	var ours: bool = hero_view.following and (cam == camera or cam == hero_view._cam)
+	if ours:
+		var b: Vector3 = bird.node.global_position + Vector3(0, 0.6, 0)
+		var c := cam.global_position
+		var hc: Vector2 = world.house_center
+		var box := AABB(Vector3(hc.x - 3.9, b.y - 1.1, hc.y - 3.4), Vector3(7.8, 5.9, 7.4))      # 含屋簷
+		_house_d = c.distance_to(b)
+		if box.has_point(c) or box.intersects_segment(c, b):
+			want = 1.0
+	var was := _house_cut
+	_house_cut = move_toward(_house_cut, want, dt * 4.0) if ours else 0.0      # 換成別的鏡頭：馬上變回整間
+	if was == 0.0 and _house_cut == 0.0:
+		return
+	var far := _house_d * _house_cut + 0.2 if _house_cut > 0.0 else 0.0
+	for key in ["cabin", "glow"]:
+		var m: ShaderMaterial = world.pmat(key)
+		m.set_shader_parameter("fade_far", far)
+		m.set_shader_parameter("fade_near", maxf(far - 1.3, 0.0))
+
+## 「看全場」要飛到哪：從斜上方看家豪和附近的敵人。準備時從家豪背後往場地看（跟一進關同一邊，不會前後顛倒）；
+## 開打後盡量維持現在面對的方向（轉來轉去會暈）。被樹擋住才換邊
+func _all_pose() -> Transform3D:
+	var h: Vector3 = bird.node.global_position
+	var near: Array = hero_view.foes.call().filter(func(p): return p.distance_to(h) < 18.0)
+	near.sort_custom(func(a, b): return a.distance_to(h) < b.distance_to(h))
+	var run := phase != Phase.PREPARE
+	near = near.slice(0, 3)
+	var box := AABB(h, Vector3.ZERO)
+	for p in near:
+		box = box.expand(p)
+	var c := h.lerp(box.get_center(), 0.75) + Vector3(0, 0.6, 0)
+	var spread := h.distance_to(c)
+	for p in near:
+		spread = maxf(spread, p.distance_to(c))
+	var dist := clampf(5.5 + spread * 1.15, 9.0, 17.0)
+	var lo: Vector2 = player.bounds_min + Vector2.ONE
+	var hi: Vector2 = player.bounds_max - Vector2.ONE
+	var base: float = player.global_rotation.y
+	if not run:
+		var mid := _view_area().get_center()
+		base = atan2(h.x - mid.x, h.z - mid.y)
+	var best := Vector3.INF
+	var best_s := INF
+	for pitch: float in [0.75, 1.0]:               # 43 度；擋住了再高一點（57 度）
+		for a: float in [0.0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57, 2.2, -2.2, PI]:
+			var y := base + a
+			var eye := c + Vector3(sin(y) * cos(pitch), sin(pitch), cos(y) * cos(pitch)) * dist
+			var s := absf(a) * 0.6 + pitch
+			if eye.x < lo.x or eye.x > hi.x or eye.z < lo.y or eye.z > hi.y:
+				s += 6.0
+			if _tree_hides(eye, h):
+				s += 2.5
+			for p in near:
+				if _tree_hides(eye, p):
+					s += 0.8
+			if s < best_s:
+				best_s = s
+				best = eye
+	best = Vector3(clampf(best.x, lo.x, hi.x), best.y, clampf(best.z, lo.y, hi.y))
+	return Transform3D(Basis.looking_at(c - best, Vector3.UP), best)
+
+## 從 eye 看 p 會不會被還站著的樹擋住（視線比樹高就不算）
+func _tree_hides(eye: Vector3, p: Vector3) -> bool:
+	var a := Vector2(eye.x, eye.z)
+	var b := Vector2(p.x, p.z)
+	for t in grove:
+		if t.fall > 0.0 or t.burnt:
+			continue
+		var q := Vector2(t.pos.x, t.pos.z)
+		var n := Geometry2D.get_closest_point_to_segment(q, a, b)
+		if n.distance_to(q) > 1.1 or n.distance_to(b) < 0.5:
+			continue
+		var k := n.distance_to(b) / maxf(a.distance_to(b), 0.01)
+		if lerpf(p.y + 0.6, eye.y, k) < t.pos.y + 3.6:
+			return true
+	return false
+
+func help_list() -> Array:
+	var rows := super()
+	rows.append(["C", "跟著家豪／看全場"])
+	return rows
 
 func _update_bars(dt: float) -> void:
 	super(dt)
@@ -2472,6 +2681,8 @@ func _show_defeat() -> void:
 	_defeat_card.offset_bottom = -40
 
 func _end(result: String) -> void:
+	if _inset:
+		_inset.clear()
 	sfx("win" if result == "win" else "lose")
 	if result == "lose" and not _seen.has("blaze"):
 		_cut_off()

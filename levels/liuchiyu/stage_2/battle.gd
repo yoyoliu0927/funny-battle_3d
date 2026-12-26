@@ -173,6 +173,34 @@ func nearest_enemy(from: Vector3) -> Fighter:
 				best = f
 	return best
 
+## 新手引導（格式見 levels/forest/do_guide.gd）
+func _tutorial_steps() -> Array:
+	return [
+		{"start": true, "say": "開始，雷和風要開打後才能用"},
+		{"run": true, "slow": true, "item": "thunder", "at": _tut_dry_tree, "r": 3.0, "act": "劈下去！", "why": "先用雷劈開這棵枯樹", "done": func(): return _trees.any(func(t): return t.struck)},
+		{"run": true, "slow": true, "item": "wind", "hold": true, "at": _tut_burnt_tree, "r": 2.5, "why": "樹會往你吹的方向倒，壓倒那邊的人", "done": func(): return _trees.any(func(t): return t.fall >= 0.0)},
+	]
+
+## 引導：離敵人最近、還沒劈開的枯樹
+func _tut_dry_tree() -> Variant:
+	var best = null
+	var near := TREE_H + 2.0
+	for t in _trees:
+		if t.struck:
+			continue
+		for f in enemies:
+			if f.alive() and f.kind != "gate" and flat_dist(f.pos, t.pos) < near:
+				near = flat_dist(f.pos, t.pos)
+				best = t.pos
+	return best
+
+## 引導：劈開了、還沒吹倒的那一棵
+func _tut_burnt_tree() -> Variant:
+	for t in _trees:
+		if t.struck and t.fall < 0.0:
+			return t.pos
+	return null
+
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
 	return ["用雷劈開枯樹，再按住風把它吹倒壓人。石階前的守門員要用崖壁上那棵樹砸。"]
@@ -626,6 +654,18 @@ var _gate_cut_used := false    # 這一局已經播過特寫了
 var _gate_hit := -1.0          # 特寫播到第幾秒的時候砸到的
 var _gate_back := Transform3D.IDENTITY
 var _gate_head := 0.0
+
+## 跟拍時會擋住家豪的東西：還站著的枯樹
+func _view_blocks() -> Array:
+	var out := []
+	for t in _trees:
+		if t.fall < 0.0:
+			out.append([t.pos, 1.3, TREE_H])
+	return out
+
+## 特寫也算鏡頭被借走：按 C 的跟拍、Tab 的俯看先不要搶，神的手收起來
+func _camera_borrowed() -> bool:
+	return _gate_cut >= 0.0 or super()
 
 ## 樹快砸到守門員的時候：鏡頭拉到守門員前面，看著他們兩個被砸扁（鏡頭原本的位置先記下來）
 func _start_gate_cut() -> void:

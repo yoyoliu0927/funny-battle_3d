@@ -25,6 +25,13 @@ func _checklist() -> Array:
 		{"id": "luwu_idle", "text": "陸吾整局沒吹氣", "hint": "黃線繞遠一點"},
 	]
 
+## 新手引導（格式見 levels/forest/do_guide.gd）
+func _tutorial_steps() -> Array:
+	return [
+		{"item": "banana", "at": ground(Vector3(5.5, 0, -6.25)), "r": 0.8, "why": "阿水滑進金光，陸吾那口氣就吹掉了"},
+		{"start": true, "say": "還有一片換你放，放好就開始", "why": "阿土滑出去會撞到誰？"},
+	]
+
 func _how_to() -> String:
 	return "陸吾只吹一口氣：先到先吹"
 

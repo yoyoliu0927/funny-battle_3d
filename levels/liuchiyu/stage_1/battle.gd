@@ -70,6 +70,17 @@ func _enemy_specs() -> Array:
 		{"name": "農夫3", "hp": FARMER_HP, "kick_damage": FARMER_KICK, "route": [Vector3(6, 0, 5), Vector3(7, 0, -2)], "loop": false, "pause": 1.2},
 	]
 
+## 新手引導（格式見 levels/forest/do_guide.gd）
+func _tutorial_steps() -> Array:
+	return [
+		{"key": "rmb_hold", "say": "按住右鍵，變成晚上", "why": "會發光的東西，都可以用神蹟去動它", "done": func(): return world.night},
+		{"start": true, "say": "開始，風要開打後才能用"},
+		{"run": true, "slow": true, "item": "wind", "hold": true, "at": tut_sand, "r": 2.2, "why": "沙子飛進農夫的眼睛，他就看不見家豪", "done": _tut_blown},
+	]
+
+func _tut_blown() -> bool:
+	return enemies.any(func(f): return float(f.data.get("blind_t", 0.0)) > 0.0)
+
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
 	return ["按住左鍵吹風：風不能直接吹人，要吹沙地、吹滾石、吹風車。"]
@@ -335,6 +346,16 @@ func _aim_targets() -> Array:
 	return out
 
 # ---------------------------------------------------------------- 雷劈枯樹的特寫
+
+## 跟拍時會擋住家豪的東西：滾石、風車的塔
+func _view_blocks() -> Array:
+	var out := [[Vector3(_rock_pos.x, world.height_at(_rock_pos.x, _rock_pos.y), _rock_pos.y), ROCK_R + 0.3, ROCK_R * 2.0]]
+	out.append([world.windmill_pos(), 1.5 * world.MILL_SCALE + 0.4, 7.0 * world.MILL_SCALE])
+	return out
+
+## 特寫也算鏡頭被借走：按 C 的跟拍、Tab 的俯看先不要搶，神的手收起來
+func _camera_borrowed() -> bool:
+	return _closeup or super()
 
 ## 把鏡頭借走，擺到枯樹斜前方看著它（玩家這段時間不能動）；結束再放回原本的位置
 func _begin_closeup() -> void:

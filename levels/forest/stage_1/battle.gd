@@ -39,44 +39,11 @@ func _objectives() -> Array:
 	]
 
 func _tutorial_steps() -> Array:
-	var hero_at := func(): return bird.pos + Vector3(0, 0.6, 0)
-	var chop1 := func(): return tut_enemy("伐木1").pos + Vector3(0, 1.0, 0)
-	var chop2 := func(): return tut_enemy("伐木2").pos + Vector3(0, 1.0, 0)
-	var boss := func(): return tut_enemy("工頭").pos + Vector3(0, 1.0, 0)
 	return [
-		{"pic": ["hero"], "say": "這是家豪。他會自己衝去打離他最近的人。\n你是駁大莖森之神，用道具在旁邊幫他。",
-			"spot": [hero_at], "r": 1.3},
-		{"pic": ["who:伐木1", "plus", "who:伐木2"], "say": "伐木工一直砍樹，砍倒的樹會橫躺在地上擋路。\n砍倒超過 5 棵就輸了。",
-			"spot": [chop1, chop2], "r": 1.7, "look": chop1},
-		{"pic": ["key:2", "to", "icon:guide"], "say": "按 2 拿起引路點。",
-			"spot": ["slot:1"], "wait": func(): return tut_selected("guide"),
-			"help_after": 8.0, "help_say": "按鍵盤上的 2，或用滑鼠滾輪換到黃色小旗子。"},
-		{"pic": ["icon:guide", "plus", "lmb"], "say": "準心對著伐木工旁邊的地上，按左鍵插一支旗子。\n家豪會走過去，遇到人就打。",
-			"spot": [chop1], "r": 3.2, "look": chop1,
-			"wait": func(): return _tut_guide_near("伐木1"),
-			"help_after": 12.0, "help_say": "轉動滑鼠，讓畫面中間的圓圈對到伐木工旁邊的地面，再按左鍵。"},
-		{"pic": ["icon:guide", "plus", "icon:guide"], "say": "旗子可以插好幾支，家豪照順序一支一支走。\n旗子上的數字就是順序。"},
-		{"pic": ["who:伐木1", "plus", "who:工頭"], "say": "這裡的人很壯，要啄三下才倒。\n而且工頭聽到打架聲就會趕過來——正面硬打會被圍！",
-			"spot": [chop1, boss], "r": 1.8, "look": chop1},
-		{"pic": ["key:1", "to", "icon:chirp"], "say": "按 1 拿起鳥叫。",
-			"spot": ["slot:0"], "wait": func(): return tut_selected("decoy"),
-			"help_after": 8.0, "help_say": "按鍵盤上的 1，或用滑鼠滾輪換到小鳥。"},
-		{"pic": ["icon:chirp", "to", "who:伐木2"], "say": "鳥叫一放下去就「啾啾」叫。附近的人停手、轉頭看 2.5 秒——\n不會走過去，但這時候他背對家豪！",
-			"spot": [chop2], "r": 2.8, "look": chop2},
-		{"pic": ["hero", "to", "who:伐木2", "ok"], "say": "所以要開打後、等家豪快走到人旁邊時再放：\n他一轉頭，家豪就從背後偷襲（偷襲先嚇他一跳，不會被反擊）。",
-			"spot": [chop2], "r": 2.8},
-		{"pic": ["who:工頭", "to", "no"], "say": "站著的樹也會擋住視線。\n從樹後面摸過去，一樣偷襲得到。",
-			"spot": [boss], "r": 1.8, "look": boss},
-		{"pic": ["key:Enter"], "say": "準備好了就按 Enter 開打！\n打輸了按 R 重來；按 T 再看一次教學。",
-			"spot": ["start"], "wait": "start"},
+		{"item": "guide", "at": ground(Vector3(-9.0, 0, 2.0)), "r": 1.6, "why": "家豪會走到旗子旁邊，遇到人就打"},
+		{"start": true, "say": "開始，看家豪走過去"},
+		{"run": true, "slow": true, "once": true, "item": "decoy", "at": tut_behind.bind("伐木1"), "r": 2.0, "act": "就是現在，放！", "why": "鳥叫讓他轉頭，家豪就能從背後偷襲"},
 	]
-
-func _tut_guide_near(who: String) -> bool:
-	var f := tut_enemy(who)
-	for g in guides:
-		if not g.used and flat_dist(g.pos, f.pos) < 3.6:
-			return true
-	return false
 
 func _prepare_hint() -> String:
 	return "倒下的樹超過 5 棵就輸。鳥叫開打後再放"

@@ -67,6 +67,13 @@ func _checklist() -> Array:
 		{"id": "boss_blown", "text": "陸吾吹走大老闆", "hint": "他的紅線自己會走進金光：那口氣留給他"},
 	]
 
+## 新手引導（格式見 levels/forest/do_guide.gd）
+func _tutorial_steps() -> Array:
+	return [
+		{"item": "bait", "at": ground(Vector3(0.0, 0, -11.8)), "r": 1.0, "why": "放在唱盤上，家豪最後才會走上去"},
+		{"start": true, "say": "兩片香蕉皮換你放，放好就開始", "why": "一片要帶走不只一個人"},
+	]
+
 func _how_to() -> String:
 	return "香蕉皮只能放紅線上　看秒數 [Tab]"
 

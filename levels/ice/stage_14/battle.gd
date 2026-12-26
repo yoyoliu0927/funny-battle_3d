@@ -25,6 +25,13 @@ func _checklist() -> Array:
 		{"id": "thin_intact", "text": "薄冰一塊沒破", "hint": "黃線繞遠一點，他就不動"},
 	]
 
+## 新手引導（格式見 levels/forest/do_guide.gd）
+func _tutorial_steps() -> Array:
+	return [
+		{"item": "banana", "at": ground(Vector3(-3.0, 0, -2.0)), "r": 0.8, "why": "兩個人走同一條紅線：前面的阿土一定先踩到"},
+		{"start": true, "say": "剩下的換你放，放好就開始", "why": "後面的阿水也要一片，守衛交給飼料"},
+	]
+
 func _how_to() -> String:
 	return "前面的人先踩到"
 

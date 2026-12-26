@@ -39,6 +39,14 @@ func _checklist() -> Array:
 		{"id": "one_banana", "text": "只丟一片香蕉皮", "hint": "等第二個人走到線上 [Tab]"},
 	]
 
+## 新手引導（格式見 levels/forest/do_guide.gd）
+func _tutorial_steps() -> Array:
+	return [
+		{"item": "banana", "at": ground(Vector3(-6.0, 0, -4.0)), "r": 1.1, "why": "阿土滑進這扇畫門，會從另一扇門滑出來"},
+		{"item": "rock", "at": ground(Vector3(2.4, 0, -12.0)), "r": 0.9, "why": "放在雲階上，開打後會自己滾下去撞守衛"},
+		{"start": true, "say": "還有一片換你放，放好就開始", "why": "阿水的紅線也通到畫門"},
+	]
+
 func _how_to() -> String:
 	return "滑進畫門，會從另一扇門出來"
 

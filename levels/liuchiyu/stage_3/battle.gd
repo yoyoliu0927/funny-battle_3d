@@ -304,6 +304,25 @@ func _knight_strike(f: Fighter) -> void:
 	bird.kb_vel = Vector3.ZERO
 	bird.set_state("fly")
 
+## 新手引導（格式見 levels/forest/do_guide.gd）
+func _tutorial_steps() -> Array:
+	return [
+		{"start": true, "say": "開始，雷和風要開打後才能用"},
+		{"run": true, "slow": true, "item": "thunder", "at": func(): return world.volcano_top(), "r": 5.0, "act": "劈下去！", "why": "用雷劈火山口，岩漿會噴出來", "done": func(): return not _bombs.is_empty()},
+		{"run": true, "slow": true, "item": "wind", "hold": true, "at": _tut_lava, "r": 3.0, "why": "把岩漿吹到敵人頭上", "done": func(): return not _bombs.is_empty() and _wind_t > 0.0},
+	]
+
+## 引導：岩漿在天上的時候，指著離它最近的敵人旁邊（準心直接指著人不能起風）
+func _tut_lava() -> Variant:
+	if _bombs.is_empty():
+		return null
+	var from: Vector3 = _bombs[0].pos
+	var best: Fighter = null
+	for f in enemies:
+		if f.alive() and not f.data.get("hidden", false) and (best == null or flat_dist(f.pos, from) < flat_dist(best.pos, from)):
+			best = f
+	return null if best == null else ground(best.pos.lerp(Vector3(from.x, best.pos.y, from.z), 0.35))
+
 ## 開場只有一句（每個道具的說明在切換道具時會出現在技能欄上面）
 func _tutorial_texts() -> Array:
 	return ["用雷劈火山口，岩漿球飛出來之後按住風，把它吹到敵人身上或湖裡。雷和風都不能直接對人用；對著沙地吹風，沙子會讓下風處的敵人看不見。敵人站在湖水裡的時候用雷劈湖，也能把他電倒。"]

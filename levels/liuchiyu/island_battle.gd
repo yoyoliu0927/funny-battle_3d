@@ -10,6 +10,7 @@ var _dinner_song: AudioStreamPlayer
 
 const BLIND_VISION := 0.9        # 看不見的時候，偵測扇形縮到多短
 const GodHands := preload("res://levels/liuchiyu/god_hands.gd")
+const HeroView := preload("res://levels/forest/hero_view.gd")      # 按 C：跟著家豪／看全場（五個大關共用）
 
 var hands: Node3D                # 神的雙手（第一人稱，掛在鏡頭底下；見 god_hands.gd）
 ## 畫面下方那雙半透明的神之手：先拿掉（改回 true 就會再出現，程式都還留著）
@@ -1323,18 +1324,15 @@ func _level_setup() -> void:
 		f.kick_damage = HIT_FULL
 		f.heavy_damage = HIT_FULL
 	_build_sand()
+	_start_tut.call_deferred()
 	# 上一小關交代要介紹的新道具（只介紹這一次）
 	_gift_id = String(Engine.get_meta("liuchiyu_new_item", ""))
 	if _gift_id != "":
 		Engine.remove_meta("liuchiyu_new_item")
 		_gift_queue.append(_gift_id)
-	# 第一小關一開始（島嶼預覽播完之後）：先介紹「風」，再介紹「夜晚」。只在第一次進來的時候演，重來不再演
 	if _stage_no() == 1 and not Engine.get_meta("liuchiyu_intro_gifts", false):
 		Engine.set_meta("liuchiyu_intro_gifts", true)
-		_gift_queue.append("wind")
-		_gift_queue.append("night")
-		_gift_plain = 2             # 一開始這兩張只寫名字，不寫「新的神蹟」（本來就有的，不是新拿到的）
-		_night_shown = false
+		# 風和夜晚不再演介紹卡：新手引導會帶玩家真的按一次（各小關的 _tutorial_steps()）
 	# 敵人腳下的紅色扇形（偵測範圍）不畫了；他們還是看得到家豪，只是畫面上不顯示
 	for f in enemies:
 		if f.cone != null:
@@ -1383,7 +1381,7 @@ func _tick_item_hint(dt: float) -> void:
 	if _hint_t > 0.0:
 		_hint_t -= dt
 	# 位置跟「現在還無法使用」那種提示一樣：畫面最下面中間的一行（那種提示出現的時候這一行先讓位）
-	_hint_label.visible = _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_queue.is_empty()
+	_hint_label.visible = _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not tut_on() and not _gift_playing() and _gift_queue.is_empty()
 	if _hint_label.visible:
 		var vs := get_viewport().get_visible_rect().size
 		_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1442,6 +1440,108 @@ func try_cast() -> bool:
 ## 開場預覽、星星特寫、跟拍時，Tab 的俯看切換先不作用（共用的 scripts/battle/view_toggle.gd）
 func _view_blocked() -> bool:
 	return _camera_borrowed() or super()
+
+# ------------------------------------------------------------------ 新手引導：帶玩家真的用一次（格式見 levels/forest/do_guide.gd）
+
+const DoGuide := preload("res://levels/forest/do_guide.gd")
+var tut: DoGuide
+static var _tut_done := {}           # 這次開遊戲已經做完（或跳過）引導的小關
+
+func _tutorial_steps() -> Array:
+	return []
+
+func tut_on() -> bool:
+	return tut != null and tut.active()
+
+func _start_tut() -> void:
+	var key := String(get_parent().scene_file_path)
+	if _tut_done.has(key) or (_automated_run() and not Engine.has_meta("liuchiyu_tut_force")):
+		return
+	var list := _tutorial_steps()
+	if list.is_empty():
+		return
+	tut = DoGuide.new()
+	tut.name = "DoGuide"
+	add_child(tut)
+	tut.finished.connect(func(_skipped): _tut_done[key] = true)
+	tut.begin(self, list)
+
+## 島嶼預覽、介紹卡、過場在播：引導先等著
+func guide_wait() -> bool:
+	return _camera_borrowed() or _gift_playing() or not _gift_queue.is_empty() or _leaving
+
+## 引導：指給玩家看的沙地——從鏡頭往那裡吹，下風處正好有人；都沒有＝null
+func tut_sand() -> Variant:
+	var eye := player.global_position
+	var best = null
+	var far := 1e9
+	for s in _sand:
+		var dir := ((s.pos as Vector3) - eye) * Vector3(1, 0, 1)
+		if s.cd > 0.0 or dir.length() < 1.0:
+			continue
+		for f in enemies:
+			if f.alive() and _in_sand_cloud(s, dir.normalized(), f.pos) and dir.length() < far:
+				best = s.pos
+				far = dir.length()
+	return best
+
+## 按 C 的視角。這個大關全靠準心（風、雷、夜晚都要鎖著游標），跟拍時滑鼠和準心照舊
+var hero_view: Node
+
+func _build_view_toggle() -> void:
+	super()
+	hero_view = HeroView.new()
+	hero_view.name = "HeroView"
+	hero_view.setup(player, camera, func() -> Vector3: return bird.node.global_position if bird else player.global_position, _view_area)
+	# 「神不能直接干預凡人」：準心碰到家豪的身體就不能施法 → 鏡頭抬高，準心從他頭頂上面過去；場地也比較大，離遠一點
+	hero_view.lift = 1.35
+	hero_view.back = 6.6
+	hero_view.tilt = -0.34
+	hero_view.running = func() -> bool: return phase != Phase.PREPARE
+	hero_view.facing = func() -> float: return bird.yaw
+	hero_view.floor_y = func(x: float, z: float) -> float: return world.height_at(x, z)
+	hero_view.foes = func() -> Array:
+		var out := []
+		for f in enemies:
+			if f.alive() and not f.data.get("hidden", false):
+				out.append(f.node.global_position)
+		return out
+	hero_view.clear_dist = _clear_dist
+	hero_view.pose = func() -> Transform3D:
+		return hero_view.crowd_pose(bird.yaw + PI if phase == Phase.PREPARE else player.global_rotation.y, 26.0, 11.0, 26.0)
+	hero_view.borrowed = _camera_borrowed
+	hero_view.hush = func() -> bool: return _won() or _gift_playing()
+	hero_view.blocked = func() -> bool:
+		return _camera_borrowed() or defeat_shown or (phase == Phase.ENDED and not _won()) or (view != null and (view.busy or view.overview))
+	hero_view.yield_to = func() -> bool: return view != null and (view.busy or view.overview)
+	if _corner_keys and _corner_keys.get_child_count() > 0:
+		if _tab_hint:                 # 角落只提一個視角按鍵；Tab 俯看照樣可以按（寫在 H 的說明裡）
+			_tab_hint.queue_free()
+			_tab_hint = null
+		_corner_keys.get_child(0).add_child(hero_view.key_hint(17))
+	add_child(hero_view)
+
+## 跟拍時會整個擋住家豪的東西：[[底部的位置, 半徑, 多高], ...]，各小關自己列（樹幹、風車、滾石）
+func _view_blocks() -> Array:
+	return []
+
+## 跟在家豪後面時：從他身上往鏡頭看，幾公尺之後會被山坡、樹幹、滾石擋住
+func _clear_dist(from: Vector3, to: Vector3) -> float:
+	var full := from.distance_to(to)
+	var best: float = hero_view.ground_clear(from, to)
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(to.x, to.z)
+	var flat := maxf(a.distance_to(b), 0.01)
+	for o in _view_blocks():
+		var q := Vector2(o[0].x, o[0].z)
+		var r: float = o[1]
+		var n := Geometry2D.get_closest_point_to_segment(q, a, b)
+		if n.distance_to(q) >= r or a.distance_to(q) < r:
+			continue
+		var k := (n.distance_to(a) - sqrt(r * r - n.distance_squared_to(q))) / flat
+		if lerpf(from.y, to.y, k) < o[0].y + float(o[2]):
+			best = minf(best, full * k - 0.4)
+	return best
 
 ## 鏡頭現在是不是被過場借走了（這時候神的手收起來）。小關有自己的過場就覆寫，記得 or super()
 func _camera_borrowed() -> bool:
@@ -1592,6 +1692,7 @@ func _tutorial_pages() -> Array:
 	if not pages.is_empty() and pages[0].has("controls"):
 		var ctl: Array = pages[0].controls
 		ctl.append(["右鍵", "按住變晚上：能互動的東西會發光"])
+		ctl.append(["C", "跟著家豪／看全場"])
 	return pages
 
 # ---------------------------------------------------------------- 提示字（「要開打後才能用」「神不能直接干預凡人」…）
