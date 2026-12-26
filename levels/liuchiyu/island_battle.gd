@@ -483,10 +483,15 @@ func _night_targets() -> String:
 	return ""
 
 func _update_night_guide(held: bool) -> void:
-	_night_guide.visible = held and not _camera_borrowed()
+	_night_guide.visible = (held or _exploring) and not _camera_borrowed()
 	if not _night_guide.visible:
 		return
 	_night_guide.markers.clear()
+	if _exploring:
+		_night_guide.caption = "自由查看　WASD 移動　滑鼠轉向　空白上升　Shift 下降"
+		_night_guide.bottom = 113.0 if _note_t > 0.0 else 72.0
+		_night_guide.queue_redraw()
+		return
 	if _held_id() == "wind":
 		for patch in _sand:
 			if patch.cd <= 0.0:
@@ -678,8 +683,63 @@ func _overview() -> void:
 
 func _resize_overview() -> void:
 	_cancel_drag()
-	if not _camera_borrowed() and not defeat_shown:
+	if not _exploring and not _camera_borrowed() and not defeat_shown:
 		_overview()
+
+## Tab 輕按切換，按住暫看。查看時只移動鏡頭，回到俯視才操作神蹟。
+const TAB_HOLD_MS := 350
+var _exploring := false
+var _tab_down_ms := -1
+var _view_hint: Label
+var _fly_limit: Vector2
+
+func _set_exploring(on: bool) -> void:
+	if _exploring == on:
+		return
+	_cancel_drag()
+	_exploring = on
+	_tab_down_ms = -1
+	player.set_physics_process(on)
+	player.set_process_unhandled_input(on)
+	player.call("_set_looking", on)
+	player.velocity = Vector3.ZERO
+	if on:
+		# 窄視窗時俯視相機可能在原本可飛範圍後方，讓切換時畫面留在原地。
+		_fly_limit = player.bounds_max
+		player.bounds_max = Vector2(_fly_limit.x, maxf(_fly_limit.y, player.global_position.z))
+		_pointer = get_viewport().get_visible_rect().get_center()
+	else:
+		player.bounds_max = _fly_limit
+		player.get_node("Head").position.y = 1.65
+		_pointer = get_viewport().get_mouse_position()
+		if not _camera_borrowed():
+			_overview()
+	if _view_hint:
+		_view_hint.text = "返回俯視" if on else "自由查看"
+
+func _view_key(event: InputEventKey) -> void:
+	if event.echo:
+		return
+	if event.pressed:
+		if _exploring:
+			_set_exploring(false)
+		elif phase != Phase.ENDED and not _camera_borrowed() and not _leaving:
+			_set_exploring(true)
+			_tab_down_ms = Time.get_ticks_msec()
+	elif _tab_down_ms >= 0:
+		if Time.get_ticks_msec() - _tab_down_ms >= TAB_HOLD_MS:
+			_set_exploring(false)
+		_tab_down_ms = -1
+
+func _tick_exploring() -> void:
+	if phase == Phase.ENDED or _camera_borrowed() or _leaving:
+		_set_exploring(false)
+		return
+	# 俯視時可能還在海面上方，下降不能讓相機沉到水下。
+	var low: float = world.sea_level - 0.8
+	if player.global_position.y < low:
+		player.global_position.y = low
+		player.velocity.y = maxf(0.0, player.velocity.y)
 
 ## 家豪現在是不是正在走去下一小關（過橋／上石階）
 func _walking_out() -> bool:
@@ -768,42 +828,77 @@ func on_blinded(f: Fighter) -> void:
 	_sand_line_n[f.kind] = k + 1
 	say_as(f, String(lines[k % lines.size()]))
 
-## 偷襲：共用程式只在畫面最下面跳一行小字，這裡在被偷襲的人頭上跳一個大大的「偷襲！」
+## 偷襲：共用程式只在畫面最下面跳一行小字，這裡把「偷襲！」放在被偷襲的人旁邊
 func _sneak(f: Fighter) -> void:
 	super(f)
 	pop_word("偷襲！", f)
 
-# ---------------------------------------------------------------- 漫畫字：事件發生的那一刻，在那個人（那棵樹）頭上跳一個大字
-
-## 「偷襲！」「看不見！」「劈啪！」這種事件：在那個人（或那棵樹）頭上跳一個漫畫字。
-## 用共用的 scripts/ui/comic_pop.gd（跟冰雪島「撲通！」同一個白底鋸齒爆炸框＋米色粗框字），畫在 2D：
-## 不會被這個大關的筆刷濾鏡染成土黃色、也不會被樹擋住（以前自己做的 3D 字在筆刷畫面上幾乎看不到，評審）。
-## 只在事件發生的那一刻建一個，它自己跟著那個人、彈一下、淡掉、刪掉。
-## 同一個人頭上同一個字還在的話，不會再疊一個
+# ---------------------------------------------------------------- 戰鬥提示
+## 沿用共用漫畫框的外觀、同字去重及同時兩個的限制，俯視時改用小尺寸並讓開人物。
 const ComicPop := preload("res://scripts/ui/comic_pop.gd")
-var _pops: Array = []            # [{c: 那個字, text, who}]：只用來避免同一個字疊在同一個人頭上
+const POP_SCALE := 0.40
+var _pops: Array[Dictionary] = []
 
-## who 可以是角色（字跟著他）或位置（Vector3）；dy = 字在他腳底上面多高
 func pop_word(text: String, who: Variant, dy := 2.7) -> void:
 	if camera == null:
 		return
+	var f: Fighter = who if who is Fighter else null
+	var at: Vector3 = f.pos + Vector3.UP * (f.air + dy) if f else who + Vector3.UP * dy
+	var c: Control = ComicPop.spawn(self, camera, at, text)
+	if not c:
+		return
+	# 不播放原本放大再彈回的動畫，第一幀就用小框。
+	c.set_process(false)
+	c.rotation = 0.0
+	c.scale = Vector2.ONE * POP_SCALE
+	_pops.append({"c": c, "text": text, "who": f, "at": at, "shift": Vector2.ZERO})
+	_place_pops()
+	var fade := c.create_tween()
+	fade.tween_interval(0.65)
+	fade.tween_property(c, "modulate:a", 0.0, 0.22)
+	fade.tween_callback(c.queue_free)
+
+func _place_pops() -> void:
 	for i in range(_pops.size() - 1, -1, -1):
-		var e: Dictionary = _pops[i]
-		if not is_instance_valid(e.c):
+		var c = _pops[i].c
+		if not is_instance_valid(c) or c.is_queued_for_deletion():
 			_pops.remove_at(i)
-		elif who is Fighter and e.who == who and e.text == text:
-			return
-	var node: Node3D = null
-	var at := Vector3.ZERO
-	if who is Fighter:
-		var f: Fighter = who
-		node = f.node if f.node and is_instance_valid(f.node) else null
-		at = f.pos + Vector3(0.0, f.air + dy, 0.0)
-	elif who is Vector3:
-		at = (who as Vector3) + Vector3(0.0, dy, 0.0)
-	var c: Control = ComicPop.spawn(self, camera, at, text, node)
-	if c:
-		_pops.append({"c": c, "text": text, "who": who if who is Fighter else null})
+	if _pops.is_empty():
+		return
+	var occupied: Array[Rect2] = []
+	for f in all_fighters():
+		if f.data.get("hidden", false) or not f.node.visible:
+			continue
+		var feet: Vector3 = f.pos + Vector3.UP * f.air
+		if camera.is_position_behind(feet):
+			continue
+		var head: Vector3 = feet + Vector3.UP * f.bar_y * FIGURE_SCALE
+		var body := Rect2(camera.unproject_position(feet), Vector2.ZERO).expand(camera.unproject_position(head))
+		occupied.append(body.grow_individual(24, 14, 24, 16))
+	var area := get_viewport().get_visible_rect().grow_individual(-12, -12, -12, -115)
+	for e in _pops:
+		var c: Control = e.c
+		var f: Fighter = e.who
+		var point: Vector3 = f.pos + Vector3.UP * (f.air + f.bar_y * FIGURE_SCALE) if f else e.at
+		c.visible = false
+		if camera.is_position_behind(point):
+			continue
+		var anchor := camera.unproject_position(point)
+		var box := c.size * POP_SCALE
+		var above := Vector2(0, -box.y * 0.5 - 20)
+		var side := Vector2(box.x * 0.5 + 32, 0)
+		# 優先保留上一幀的位置，避免兩人交錯時文字來回跳。附近都有人就暫時隱藏。
+		for shift in [e.shift, above, above + side, above - side, side, -side, above * 2.2]:
+			if shift == Vector2.ZERO:
+				continue
+			var rect := Rect2(anchor + shift - box * 0.5, box)
+			if not area.encloses(rect) or occupied.any(rect.intersects):
+				continue
+			c.position = rect.get_center() - c.pivot_offset
+			c.visible = true
+			e.shift = shift
+			occupied.append(rect.grow(3))
+			break
 
 const DAZE_LEAVES := 5
 var _daze_fx := {}               # 角色 → 他頭上那一圈葉子的節點
@@ -1778,12 +1873,18 @@ func _tick_aim_mark() -> void:
 			if absf(dir.y) > 0.0001:
 				t = minf(t, half.y / absf(dir.y))
 			at = vs * 0.5 + dir * t
-	_aim_mark.visible = not _camera_borrowed() and not defeat_shown
+	_aim_mark.visible = not _exploring and not _camera_borrowed() and not defeat_shown
 	var pos := _aim_screen()
 	_aim_mark.point_at(pos, _pointer if _dragging and _drag_direction() != Vector3.ZERO else pos)
 	_aim_mark.set_state(blocked, lit and not blocked, on, at, dir)
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and (event.physical_keycode == KEY_TAB or event.keycode == KEY_TAB):
+		_view_key(event)
+		get_viewport().set_input_as_handled()
+		return
+	if _exploring and event is InputEventMouse:
+		return
 	if event is InputEventMouse and not _release_pending:
 		_pointer = event.position
 	if _dragging and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
@@ -1797,6 +1898,7 @@ func _input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_DISABLED, NOTIFICATION_PAUSED]:
+		_set_exploring(false)
 		_cancel_drag()
 	elif what in [NOTIFICATION_ENABLED, NOTIFICATION_UNPAUSED, NOTIFICATION_APPLICATION_FOCUS_IN] and is_inside_tree():
 		_pointer = get_viewport().get_mouse_position()
@@ -1807,6 +1909,14 @@ func select_skill(i: int) -> void:
 	super(i)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _exploring and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+				player.call("_set_looking", true)
+			else:
+				toast("按 Tab 返回俯視，再使用神蹟", 1.5)
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if _leaving or _camera_borrowed() or defeat_shown:
 			return
@@ -1914,6 +2024,7 @@ func _level_setup() -> void:
 	for f in all_fighters():
 		f.node.scale *= FIGURE_SCALE
 	use_view_toggle = false
+	player.move_speed *= 1.9
 	player.set_physics_process(false)
 	player.set_process_unhandled_input(false)
 	player.call("_set_looking", false)
@@ -1989,7 +2100,7 @@ func _tick_item_hint(dt: float) -> void:
 	if _hint_t > 0.0:
 		_hint_t -= dt
 	# 位置跟「現在還無法使用」那種提示一樣：畫面最下面中間的一行（那種提示出現的時候這一行先讓位）
-	_hint_label.visible = not world.night and _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_wait <= 0.0
+	_hint_label.visible = not _exploring and not world.night and _hint_t > 0.0 and tutorial_step < 0 and _note_t <= 0.0 and not defeat_shown and not _gift_playing() and _gift_wait <= 0.0
 	if _hint_label.visible:
 		var vs := get_viewport().get_visible_rect().size
 		_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2051,7 +2162,7 @@ func _go_next() -> void:
 
 ## 暫停選單和說明卡只列這一關實際可用的操作。
 func help_list() -> Array:
-	return _key_rows() + [["H", "說明"], ["R", "重來"], ["M", "地圖"], [PauseMenu.pause_key(), "選單"]]
+	return _key_rows() + [["WASD", "查看時移動"], ["滑鼠", "轉動視角"], ["空白", "上升"], ["Shift", "下降"], ["H", "說明"], ["R", "重來"], ["M", "地圖"], [PauseMenu.pause_key(), "選單"]]
 
 func _key_rows() -> Array:
 	var rows: Array = [["左鍵", "從物件往外拖曳吹風"]]
@@ -2061,6 +2172,7 @@ func _key_rows() -> Array:
 	if _night_shown:
 		rows.append(["右鍵", "按住看提示"])
 	rows.append(["Enter", "開打"])
+	rows.append(["Tab", "切換視角，按住暫看"])
 	return rows
 
 # ---------------------------------------------------------------- 提示字（「要開打後才能用」「神不能直接干預凡人」…）
@@ -2076,7 +2188,7 @@ var _note_t := 0.0
 ## 改成畫面最下面中間小小的一行白字，過一下淡掉。所有 toast() 都走這裡，不再顯示中間那一顆。
 func toast(text: String, dur: float) -> void:
 	if text in POP_INSTEAD:
-		return        # 這幾個事件改成在那個人頭上跳大字（見 pop_word），底下不再重複一行小字
+		return        # 這幾個事件改成在角色旁邊顯示（見 pop_word），底下不再重複一行小字
 	if _note_label == null:
 		var layer := CanvasLayer.new()
 		layer.layer = 20
@@ -2322,7 +2434,7 @@ func _tick_gift(dt: float) -> void:
 	_gift.t += dt
 	var t: float = _gift.t
 	var vs := get_viewport().get_visible_rect().size
-	_gift_row.visible = not world.night and not defeat_shown and not _leaving
+	_gift_row.visible = not _exploring and not world.night and not defeat_shown and not _leaving
 	_gift_row.position = Vector2((vs.x - _gift_row.size.x) * 0.5, vs.y - NOTE_BOTTOM - GIFT_ABOVE - _gift_row.size.y)
 	_gift_row.modulate.a = clampf(t / GIFT_FADE, 0.0, 1.0) * clampf((GIFT_LINE - t) / GIFT_FADE, 0.0, 1.0)
 	if int(_gift.i) < 0 and _night_slot:
@@ -2343,13 +2455,17 @@ const SHOW_AIM_RING := false
 
 func _process(dt: float) -> void:
 	# 網頁版的滑鼠鎖定有時到進場後才生效，俯視時仍要讓游標自由移動。
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _exploring:
+		_tick_exploring()
+	elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		player.call("_set_looking", false)
 	super(dt)
 	if not SHOW_AIM_RING and _preview:
 		_preview.visible = false        # 共用程式每一畫面會把它打開，這裡再關掉
 	_hide_texts()
 	_hide_dead_bars()
+	if not _pops.is_empty():
+		_place_pops()
 	_tick_night()
 	_tick_music(dt)
 	_tick_gift(dt)
@@ -2364,7 +2480,7 @@ func _process(dt: float) -> void:
 	_tick_aim_mark()
 	if hands:
 		# 鏡頭被借走（拿星星的小過場、跟著家豪走去下一關）的時候把手收起來
-		hands.show_hands(not _camera_borrowed())
+		hands.show_hands(not _exploring and not _camera_borrowed())
 
 func _level_step_ended(dt: float) -> void:
 	super(dt)
@@ -2391,6 +2507,14 @@ func _level_step_ended(dt: float) -> void:
 
 func _level_reset() -> void:
 	super()
+	_set_exploring(false)
+	if _view_hint == null and _corner_keys:
+		var hint := UIStyle.key_hint("Tab", "自由查看", 14)
+		UIStyle.outline_hint_labels(hint)
+		_corner_keys.get_child(0).add_child(hint)
+		_view_hint = hint.get_child(-1)
+	ComicPop.clear(self)
+	_pops.clear()
 	_stun_t = 0.0
 	_cancel_drag()
 	_follow_pos = null

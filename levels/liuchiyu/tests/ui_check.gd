@@ -64,6 +64,13 @@ func _move(at: Vector2) -> void:
 	ev.position = at
 	root.push_input(ev, true)
 
+func _tab(down: bool) -> void:
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_TAB
+	ev.keycode = KEY_TAB
+	ev.pressed = down
+	root.push_input(ev, true)
+
 func _stage1() -> void:
 	_clear_meta()
 	await _load(1)
@@ -102,6 +109,20 @@ func _stage1() -> void:
 	bt.reset()
 	bt.start()
 	var pose: Transform3D = bt.camera.global_transform
+	_tab(true)
+	_tab(false)
+	_check("輕按 Tab 進入自由查看", bt._exploring and bt.player.is_physics_processing() and bt.player.looking)
+	bt.player.global_position += Vector3(2, 1, -3)
+	_mouse(vs * 0.5, true)
+	_mouse(vs * 0.5, false)
+	_check("查看時不會誤吹", not bt._dragging and bt.casts.is_empty())
+	_tab(true)
+	_tab(false)
+	_check("再按 Tab 回到同一個俯視位置", not bt._exploring and not bt.player.looking and bt.camera.global_transform.is_equal_approx(pose))
+	_tab(true)
+	bt._tab_down_ms = Time.get_ticks_msec() - 500
+	_tab(false)
+	_check("長按 Tab 放開即返回", not bt._exploring and not bt.player.is_physics_processing())
 	var rock: Vector3 = bt._aim_targets()[0].pos + Vector3.UP
 	var from: Vector2 = bt.camera.unproject_position(rock)
 	var toward := Vector3(-5, 0, -4)
@@ -202,6 +223,21 @@ func _stage1() -> void:
 	_check("一陣沙吹到好幾個人，台詞只說一次", said == 1, "（說了 %d 次）" % said)
 	# 第 5 輪評審之後：同一個字畫面上只留一個（scripts/ui/comic_pop.gd），三個人一起中招只跳一次「看不見！」
 	_check("被沙子吹到時跳一個「看不見！」（同一個字不重複）", blind_pops == 1, "（%d 個）" % blind_pops)
+	var blind = _pop_of("看不見！")
+	bt.pop_word("偷襲！", bt.enemies[0])
+	var sneak = _pop_of("偷襲！")
+	if blind != null and sneak != null:
+		var first: Rect2 = blind.c.get_global_rect()
+		var second: Rect2 = sneak.c.get_global_rect()
+		_check("戰鬥提示保持小尺寸，兩個同時出現也不重疊", blind.c.visible and sneak.c.visible and first.size.y <= 45 and second.size.y <= 45 and not first.intersects(second))
+		var clear := true
+		for unit in bt.all_fighters():
+			var torso: Vector2 = bt.camera.unproject_position(unit.pos + Vector3.UP)
+			if first.has_point(torso) or second.has_point(torso):
+				clear = false
+		_check("看不見和偷襲兩個提示都避開人物", clear)
+	else:
+		_check("看不見和偷襲可以同時顯示", false)
 	_check("沙子吹到農夫就拿到第二顆星（跟過關分開）", bt.goal_done(1, "feat") and not bt.goal_done(1, "clear") and bt._stage_goals()[1][1])
 	_tick(int((bt.SAND_SAY_GAP + 0.2) / DT))
 	var first_line: String = bt.SAND_LINES[0]
