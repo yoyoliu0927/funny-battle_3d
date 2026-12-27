@@ -221,6 +221,9 @@ func _build_view_toggle() -> void:
 	hero_view.blocked = func() -> bool:
 		return phase == Phase.ENDED or defeat_shown or _demo_playing or (_cut_cam != null and _cut_cam.current) or (_top_cam != null and _top_cam.current)
 	add_child(hero_view)
+	var slip: Label = hero_view._name      # 換視角的小紙條：字數不一樣也擺在正中間
+	slip.resized.connect(func() -> void:
+		slip.position.x = (slip.get_viewport_rect().size.x - slip.size.x) * 0.5)      # 只搬位置：改左右邊界會把它撐寬
 	_inset = PhotoInset.new()
 	_inset.name = "PhotoInset"
 	_inset.setup(world, bird.node, _keep_clear)
@@ -245,6 +248,48 @@ func _all_pose() -> Transform3D:
 func _start_view() -> void:
 	if hero_view != null and phase == Phase.PREPARE and not hero_view.busy and not hero_view.following:
 		hero_view._place_player(_all_pose())
+
+# 開打後自動跟著家豪（2026-12-27 使用者：北方的關按下開始就跟著他）。
+# 一按 WASD／空白／Shift 就從現在的位置接手自由飛（hero_view.gd 本來就會），之後不會再自己黏回去，按 C 才跟著。
+var _auto_wait := false          # 按了開始、還沒飛過去（特寫、開場小劇情正在借鏡頭就先等）
+var _auto_view := false          # 這一局是自動跟著的：重來時鏡頭要回到準備時的位置
+var _prep_xf := Transform3D.IDENTITY     # 按開始的那一刻，準備用的鏡頭在哪
+static var _fly_told := false    # 「WASD 自由飛」只在第一次自動跟著時寫
+
+func _auto_follow_begin() -> void:
+	if hero_view == null or camera == null or hero_view.following:     # 準備時自己按了 C：本來就跟著
+		return
+	_prep_xf = _all_pose() if hero_view.busy else camera.global_transform
+	_auto_wait = true
+	_auto_view = true
+
+func _auto_follow_tick() -> void:
+	if not _auto_wait:
+		return
+	if phase != Phase.RUNNING or hero_view.following or hero_view._wants_fly():
+		_auto_wait = false
+		return
+	if hero_view.busy or not hero_view._can():
+		return
+	_auto_wait = false
+	hero_view.follow()
+	if not _fly_told:
+		_fly_told = true
+		hero_view._say("跟著家豪（WASD 自由飛）")
+		hero_view._name_t = 2.6
+
+## 重來：回到準備時的鏡頭（不然會一直黏在家豪背後，看不到全場、不好放道具）
+func _auto_follow_reset() -> void:
+	_auto_wait = false
+	if not _auto_view:
+		return
+	_auto_view = false
+	hero_view.following = false
+	hero_view.busy = false
+	hero_view._live = false
+	hero_view._freeze_player(false)
+	hero_view._place_player(_prep_xf)
+	hero_view._name_t = 0.0      # 「跟著家豪」的小紙條一起收掉
 
 ## 家豪要往哪走：準備時、剛起步還沒轉過去的時候看路線的下一點，走起來之後看他自己面向哪
 func _bird_heading() -> float:
@@ -312,6 +357,7 @@ func _bird_in_lens() -> bool:
 func _update_view_hint(cut: bool) -> void:
 	if hero_view == null or _ui2 == null:
 		return
+	_auto_follow_tick()
 	if _view_hint == null:
 		_view_hint = hero_view.key_hint(17)
 		_ui2.add_child(_view_hint)
@@ -427,7 +473,7 @@ func _tutorial_pages() -> Array:
 	var base: Array = super()
 	var info := _stage_info()
 	var pages: Array = [{"title": String(info.get("title", "這一關")), "level": true, "body": _level_rule(),
-		"keys": [["Tab", "按住看全場"], ["C", "跟著家豪／看全場"]]}]
+		"keys": [["Tab", "按住看全場"], ["C", "跟著家豪／看全場"], ["WASD", "自由飛"]]}]
 	for p in base:
 		if p.has("item"):
 			var q: Dictionary = p.duplicate()
@@ -892,6 +938,7 @@ func _level_reset() -> void:
 		_list_layer.visible = true
 	if camera:
 		camera.make_current()
+	_auto_follow_reset()
 	for f in enemies:
 		f.data.rush = f.get_meta("rush", [])
 		f.data.guard = f.get_meta("guard", false)
@@ -929,6 +976,7 @@ func _level_start() -> void:
 		if not f.data.get("guard", false):
 			pop_label("！", f.pos + Vector3(0, 3.2, 0), Color(1.0, 0.3, 0.25), 800, f)
 	_how_panel.visible = false   # 開打後收起說明
+	_auto_follow_begin()
 
 func _prepare_hint() -> String:
 	return "準備中　｜　Enter 開始"

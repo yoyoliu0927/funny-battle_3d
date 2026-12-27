@@ -43,6 +43,15 @@ func _key(code: int) -> void:
 		k.pressed = down
 		root.push_input(k, true)
 
+## 北方的關開打會自動跟著家豪：要測自由飛的時候按一下 WASD
+func _free_after_start() -> void:
+	if not bt.has_method("_auto_follow_begin"):
+		return
+	await _until(func(): return hv.following)
+	Input.action_press("move_left")
+	await _until(func(): return not hv.following)
+	Input.action_release("move_left")
+
 func _look_away() -> void:
 	bt.player.global_rotation.y += PI
 	bt.player.get_node("Head").rotation.x = 0.35
@@ -170,6 +179,7 @@ func _early_tip() -> void:
 	hv._go(hv.pose.call())
 	await _until(func(): return not hv.busy)
 	bt.start()
+	await _free_after_start()
 	# 站在家豪旁邊 9 公尺、平平地看他（「看全場」有的關卡幾乎在正上方，轉左右沒有用）
 	var at: Vector3 = hv.hero_pos.call()
 	var eye := at + Vector3(0, 3.5, 9.0)
@@ -295,6 +305,8 @@ func _go() -> void:
 	if mode == "free":
 		await _snap("free_prep")
 	bt.start()
+	if mode == "free":
+		await _free_after_start()
 	await _run("跟著" if mode != "free" else "自由")
 	await _until(func(): return bt.phase == bt.Phase.ENDED, 4.0)
 	await _wait(0.8)
