@@ -76,7 +76,7 @@ const MILL_POS := Vector2(-9.5, 10.5)
 # 近景中縮小塔身和葉片，原本的地面障礙範圍不變。
 const MILL_SCALE := 1.60
 const MILL_FOOTPRINT := 3.45
-## 火山：在高原東南邊（第三小關旁邊的山坡上），一座冒煙的圓錐，火山口裡是岩漿
+## 火山：在高原東南邊（第三小關旁邊的山坡上），一座圓錐形的火山，火山口裡是岩漿
 const LAVA_SHADER := preload("res://levels/liuchiyu/shaders/oil_lava.gdshader")
 const VOLCANO_C := Vector2(-19.5, 11.0)      # 高原西邊偏南、靠海（離第一、二小關最遠；從石階走上來看是在右前方）
 const VOLCANO_R := 8.0          # 山腳的半徑
@@ -1958,7 +1958,7 @@ func lava_material(heat := 1.0) -> ShaderMaterial:
 	return m
 
 ## 火山：整座山包一層深色的岩石、幾道從火山口流下山坡的岩漿、火山口裡的岩漿、
-## 往上噴的岩漿火花、橘色的光、往上冒的煙
+## 往上噴的岩漿火花和橘色的光
 func _build_volcano() -> void:
 	_volcano = Node3D.new()
 	_volcano.name = "Volcano"
@@ -2110,29 +2110,6 @@ func _build_volcano() -> void:
 	_sparks.scale_amount_min = 0.5
 	_sparks.scale_amount_max = 1.3
 	_volcano.add_child(_sparks)
-	var smoke := CPUParticles3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(1.1, 1.1)
-	var sm := StandardMaterial3D.new()
-	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sm.albedo_color = Color(0.20, 0.17, 0.19, 0.6)
-	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	qm.material = sm
-	smoke.mesh = qm
-	smoke.amount = 46
-	smoke.lifetime = 4.5
-	smoke.direction = Vector3(0.15, 1.0, 0.0)
-	smoke.spread = 12.0
-	smoke.initial_velocity_min = 1.4
-	smoke.initial_velocity_max = 2.4
-	smoke.gravity = Vector3.ZERO
-	smoke.scale_amount_min = 0.7
-	smoke.scale_amount_max = 2.4
-	smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	smoke.emission_sphere_radius = 1.0
-	smoke.position.y = 2.0
-	_volcano.add_child(smoke)
 	volcano_set(0.6)
 
 ## 岩漿漲到多高（0 = 沉在火山口底，1 = 滿到邊緣、快噴出來了）

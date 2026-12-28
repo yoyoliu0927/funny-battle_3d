@@ -725,6 +725,13 @@ func guide_spots() -> Array:
 func _lost_tip(think: String, answer: String) -> String:
 	return "想一想：" + think if guide and int(guide.lost.get(_stage_no(), 0)) == 0 else "提示：" + answer
 
+## 準備時先提示右鍵看機關，放開後再提示開始。玩家也可以直接開打。
+func _prepare_guide(start_tip: String) -> Dictionary:
+	if not _knows("peek"):
+		var tip := "會標出哪些東西可以用風去動" if _stage_no() == 1 else "看看場上有哪些機關可以用"
+		return {"id": "peek", "key": "右鍵", "say": "按住看看", "why": tip}
+	return {"id": "start", "key": "Enter", "say": "開始", "why": start_tip}
+
 ## 現在最該做的一件事（格式見 island_guide.gd）；沒有就回傳空的。各小關覆寫
 func guide_move() -> Dictionary:
 	return {}

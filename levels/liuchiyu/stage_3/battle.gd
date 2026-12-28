@@ -322,14 +322,15 @@ func _guide_finds() -> Array:
 		["lava_road", "岩漿碰到水，會變成石頭路"],
 	]
 
-func _start_points() -> Array:
-	return [world.volcano_top()]
+## 從石階旁斜看高原，左邊是湖中星星，右邊是火山，家豪在前景。
+func _start_view() -> Transform3D:
+	var eye := Vector3(10.7, 23.95, -20.46)
+	var focus := Vector3(-6.0, 13.95, 13.25)
+	return Transform3D(Basis.looking_at(focus - eye), eye)
 
 func guide_move() -> Dictionary:
 	if phase == Phase.PREPARE:
-		if _boss_phase:
-			return {"id": "start", "key": "Enter", "say": "開始", "why": "農夫都解決了，這次直接對上豪王"}
-		return {"id": "start", "key": "Enter", "say": "開始", "why": "農夫後面還有豪王。先按住右鍵，看看這裡有什麼"}
+		return _prepare_guide("農夫都解決了，這次直接對上豪王" if _boss_phase else "農夫後面還有豪王")
 	var road := _won()
 	if road and (_star_done or not _bridge.is_empty()):
 		return {}
@@ -354,7 +355,7 @@ func guide_move() -> Dictionary:
 			return _sand_move("sand_boss", k, "豪王靠過來了！沙子會讓他停下來揉眼睛", "豪王看不見了！").merged({"clue": "豪王的頭盔只有一條細細的縫……"})
 		if foe.data.get("blind_t", 0.0) <= 0.0 and k >= 0 and not boss and _knows("lava") and not _knows("sand"):
 			return _sand_move("sand", k, "沙子飛進農夫的眼睛，他就看不見家豪", "農夫看不見了！").merged({"clue": "這裡也有沙地……"})
-		return {"id": "volcano_boss" if boss else "volcano", "clue": "豪王說盔甲擋得住大部分攻擊……那燙的呢？" if boss else "火山一直冒煙，好像碰一下就會爆……", "item": "thunder", "p": vt, "at": vt, "r": 3.0, "what": "火山口",
+		return {"id": "volcano_boss" if boss else "volcano", "clue": "豪王說盔甲擋得住大部分攻擊……那燙的呢？" if boss else "火山口一直冒火花，好像碰一下就會爆……", "item": "thunder", "p": vt, "at": vt, "r": 3.0, "what": "火山口",
 			"hit": hit.bind("thunder"), "why": "豪王的盔甲怕熱，用岩漿砸他兩次" if boss else "用雷劈下去，岩漿球會噴出來",
 			"ok": "噴出來了！", "see": 0.5, "also": _foe_points(1)}.merged({"again": "他還站著……再燙一次！"} if boss else {})
 	return {"id": "road", "item": "thunder", "p": vt, "at": vt, "r": 3.0, "what": "火山口", "must": true, "calm": true, "alone": true, "also": [_lake_center()],

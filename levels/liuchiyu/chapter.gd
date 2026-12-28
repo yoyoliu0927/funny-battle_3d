@@ -16,5 +16,5 @@ const STARS_SCRIPT := "res://levels/liuchiyu/island_battle.gd"
 const STAGES := [
 	{"title": "第一小關：南岸", "desc": "風不能直接吹人，那可以吹什麼？幫家豪打倒三個農夫。", "scene": "stage_1/stage.tscn"},
 	{"title": "第二小關：北岸", "desc": "多了雷。枯樹、水灘，還有兩個推都推不動的守門員。", "scene": "stage_2/stage.tscn"},
-	{"title": "第三小關：高原", "desc": "冒煙的火山、一座小湖，還有穿著盔甲的豪王。", "scene": "stage_3/stage.tscn"},
+	{"title": "第三小關：高原", "desc": "冒著火花的火山、一座小湖，還有穿著盔甲的豪王。", "scene": "stage_3/stage.tscn"},
 ]

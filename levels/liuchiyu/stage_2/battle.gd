@@ -194,7 +194,7 @@ func _guide_finds() -> Array:
 
 func guide_move() -> Dictionary:
 	if phase == Phase.PREPARE:
-		return {"id": "start", "key": "Enter", "say": "開始", "why": "這一關多了雷。按 1、2 換神蹟，兩個可以搭配著用"}
+		return _prepare_guide("這一關多了雷。按 1、2 換神蹟，兩個可以搭配著用")
 	if _won() or time < 0.6:
 		return {}
 	var fs: Array = enemies.filter(func(f): return f.alive() and f.kind != "gate")

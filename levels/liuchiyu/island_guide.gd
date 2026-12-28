@@ -138,7 +138,7 @@ func did(id: String) -> void:
 		_see = FIND_SEE
 		_check = _see
 		_target = null
-		_show("find", "發現！" + fact, ["你自己想到的！", "猜對了！", ""][clampi(lv, 1, 3) - 1], "find" + id)
+		_show("find", "發現！" + fact, "猜對了！" if lv == 2 else "", "find" + id)
 		_more(0)
 		_place_strip()
 	elif mine:
@@ -221,6 +221,8 @@ func tick(dt: float) -> void:
 	_think_t -= dt
 	if _think_t <= 0.0 or int(bt.phase) != _think_phase:
 		_think_t = THINK_EVERY
+		if int(bt.phase) == 0 and _think_phase != 0:
+			learned.erase("%d/peek" % stage)    # 每次進入準備階段，都先提示右鍵
 		_think_phase = int(bt.phase)
 		_move = bt.guide_move()
 	var m: Dictionary = _move

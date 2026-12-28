@@ -97,9 +97,7 @@ func _rock_spot() -> Vector3:
 
 func guide_move() -> Dictionary:
 	if phase == Phase.PREPARE:
-		if not _knows("peek"):
-			return {"id": "peek", "key": "右鍵", "say": "按住看看", "why": "會標出哪些東西可以用風去動"}
-		return {"id": "start", "key": "Enter", "say": "開始", "why": "幫家豪打倒 3 個農夫。風不能直接吹人，那可以吹什麼？"}
+		return _prepare_guide("幫家豪打倒 3 個農夫。風不能直接吹人，那可以吹什麼？")
 	if _won():
 		if not _star_done and not _mill_gone:
 			return _mill_move("star_mill", "星星在風車頂上，吹掉葉片就會掉下來", true)
